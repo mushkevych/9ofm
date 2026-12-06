@@ -1,0 +1,126 @@
+package view
+
+import (
+	tview "codeberg.org/tslocum/cview"
+	"github.com/gdamore/tcell/v3"
+	"github.com/malivvan/editor"
+)
+
+type editorViewport struct {
+	*tview.Box
+	view     *editor.View
+	dragging bool
+}
+
+var (
+	_ tview.Primitive = (*editorViewport)(nil)
+	_ editor.Screen   = (tcell.Screen)(nil)
+)
+
+func newEditorViewport(text string) *editorViewport {
+	buffer := editor.NewBufferFromString(text, "")
+	buffer.Settings["ruler"] = false
+	buffer.Settings["hidecursoronblur"] = true
+	buffer.Settings["scrollmargin"] = float64(0)
+	view := editor.NewView(buffer)
+	view.Readonly = true
+	view.SetAutocompleteProvider(nil)
+	return &editorViewport{Box: tview.NewBox(), view: view}
+}
+
+func (v *editorViewport) SetRect(x, y, width, height int) {
+	_, _, _, previousHeight := v.GetRect()
+	v.Box.SetRect(x, y, width, height)
+	v.view.SetRect(x, y, width, height)
+	if height > 0 && height != previousHeight {
+		v.view.Topline = min(v.view.Topline, max(0, v.view.Buf.LinesNum()-height))
+	}
+}
+
+func (v *editorViewport) Draw(screen tcell.Screen) {
+	if !v.GetVisible() {
+		return
+	}
+	focused := v.HasFocus()
+	v.view.SetFocus(focused)
+	_, _, width, height := v.GetRect()
+	if focused {
+		screen.HideCursor()
+	}
+	if width > 0 && height > 0 {
+		v.view.Draw(viewportScreen{Screen: screen, viewport: v, focused: focused})
+	}
+}
+
+func (v *editorViewport) InputHandler() func(*tcell.EventKey, func(tview.Primitive)) {
+	return v.WrapInputHandler(func(event *tcell.EventKey, _ func(tview.Primitive)) {
+		_, _, width, height := v.GetRect()
+		if width <= 0 || height <= 0 || event.Modifiers() != tcell.ModNone {
+			return
+		}
+		switch event.Key() {
+		case tcell.KeyUp, tcell.KeyDown, tcell.KeyLeft, tcell.KeyRight,
+			tcell.KeyHome, tcell.KeyEnd, tcell.KeyPgUp, tcell.KeyPgDn:
+			v.view.HandleEvent(event)
+		}
+	})
+}
+
+func (v *editorViewport) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, func(tview.Primitive)) (bool, tview.Primitive) {
+	return v.WrapMouseHandler(func(action tview.MouseAction, event *tcell.EventMouse, focus func(tview.Primitive)) (bool, tview.Primitive) {
+		switch action {
+		case tview.MouseLeftDown:
+			v.dragging = v.view.HandleMouseAction(editor.MouseLeftDown, event)
+			if v.dragging {
+				focus(v)
+			}
+			return v.dragging, nil
+		case tview.MouseLeftUp:
+			if v.dragging {
+				v.dragging = false
+				v.view.MouseLeftUp(event)
+				return true, nil
+			}
+		case tview.MouseMove:
+			if v.dragging {
+				return v.view.HandleMouseAction(editor.MouseMove, event), nil
+			}
+		case tview.MouseScrollUp:
+			return v.view.HandleMouseAction(editor.MouseScrollUp, event), nil
+		case tview.MouseScrollDown:
+			return v.view.HandleMouseAction(editor.MouseScrollDown, event), nil
+		}
+		return false, nil
+	})
+}
+
+type viewportScreen struct {
+	editor.Screen
+	viewport *editorViewport
+	focused  bool
+}
+
+func (s viewportScreen) SetContent(x, y int, ch rune, combining []rune, style tcell.Style) {
+	if s.viewport.InRect(x, y) {
+		s.Screen.SetContent(x, y, ch, combining, style)
+	}
+}
+
+func (s viewportScreen) Get(x, y int) (string, tcell.Style, int) {
+	if s.viewport.InRect(x, y) {
+		return s.Screen.Get(x, y)
+	}
+	return "", tcell.StyleDefault, 0
+}
+
+func (s viewportScreen) ShowCursor(x, y int) {
+	if s.focused && s.viewport.InRect(x, y) {
+		s.Screen.ShowCursor(x, y)
+	}
+}
+
+func (s viewportScreen) HideCursor() {
+	if s.focused {
+		s.Screen.HideCursor()
+	}
+}

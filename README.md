@@ -15,11 +15,14 @@ Both panes start at `/` by default. A positional path sets both panes, and
 On 9front, use paths visible under `/` in your current namespace. To browse a
 device tree by its `#` name, bind it to a directory first and open that directory.
 
+Press `Ctrl+E` from the file panels to open the static editor preview. Press
+`F10` or `Esc`, or click **EXIT**, to return.
+
 ## Installation
 
 **macOS on Apple Silicon**
 
-From the repository checkout, build with Go 1.26 or later.
+From the repository checkout, build with Go 1.27.1 or later.
 
 ```bash
 go build -o bin/darwin/arm64/9ofm .

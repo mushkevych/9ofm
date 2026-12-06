@@ -12,7 +12,10 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-const namespacePage = "namespace"
+const (
+	mainPage      = "mainLayout"
+	namespacePage = "namespace"
+)
 
 type Application struct {
 	tviewApp       *tview.Application
@@ -120,7 +123,7 @@ func (app *Application) buildLayout() error {
 	// bottom row with F1-F12 buttons
 	app.flexLayout.AddItem(app.BottomRow.GraphicElement(), 1, 1, false)
 
-	app.pages.AddPage("mainLayout", app.flexLayout, true, true)
+	app.pages.AddPage(mainPage, app.flexLayout, true, true)
 	app.tviewApp.SetRoot(app.pages, true)
 	app.tviewApp.EnableMouse(true)
 
@@ -144,14 +147,26 @@ func (app *Application) Render() error {
 
 func (app *Application) registerGlobalKeymaps() error {
 	app.tviewApp.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		name, _ := app.pages.GetFrontPage()
+		if name == editorPreviewPage {
+			if event.Key() == tcell.KeyCtrlC {
+				return nil
+			}
+			return event
+		}
 		if app.namespaceKey != nil && app.namespaceKey(event) {
 			return nil
 		}
-		if name, _ := app.pages.GetFrontPage(); name == namespacePage {
+		if name == namespacePage {
 			return event
 		}
 		var err error
 		switch event.Key() {
+		case tcell.KeyCtrlE:
+			if name == mainPage {
+				app.openEditorPreview()
+				return nil
+			}
 		case tcell.KeyTab:
 			err = app.ToggleActiveFilePanel()
 		default:
