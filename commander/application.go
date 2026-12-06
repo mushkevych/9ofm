@@ -1,10 +1,10 @@
 package commander
 
 import (
-	"github.com/gdamore/tcell/v2"
+	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/controller"
 	"github.com/mushkevych/9ofm/commander/model"
-	tview "gitlab.com/tslocum/cview"
+	tview "codeberg.org/tslocum/cview"
 
 	log "github.com/sirupsen/logrus"
 )

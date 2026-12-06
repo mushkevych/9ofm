@@ -1,8 +1,8 @@
 package controller
 
 import (
-	"github.com/gdamore/tcell/v2"
-	tview "gitlab.com/tslocum/cview"
+	"github.com/gdamore/tcell/v3"
+	tview "codeberg.org/tslocum/cview"
 )
 
 // Controller defines a renderable terminal screen pane.

@@ -262,7 +262,7 @@ func (tree *FileTreeModel) AddPath(fqfp string, info FileInfo) (*FileNode, []*Fi
 			addedNodes = append(addedNodes, node)
 			if node == nil {
 				// the child could not be added
-				return node, addedNodes, fmt.Errorf(fmt.Sprintf("could not add child node: '%s' (path: '%s')", name, fqfp))
+				return node, addedNodes, fmt.Errorf("could not add child node: '%s' (path: '%s')", name, fqfp)
 			}
 		}
 	}

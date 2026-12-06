@@ -1,12 +1,12 @@
 package controller
 
 import (
-	"github.com/gdamore/tcell/v2"
+	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/system"
 	"github.com/mushkevych/9ofm/commander/view"
 	log "github.com/sirupsen/logrus"
-	tview "gitlab.com/tslocum/cview"
+	tview "codeberg.org/tslocum/cview"
 	"io/ioutil"
 	"os"
 	"path/filepath"

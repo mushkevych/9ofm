@@ -25,7 +25,7 @@ import (
 	"fmt"
 	"github.com/mushkevych/9ofm/commander"
 	"github.com/mushkevych/9ofm/commander/system"
-	tview "gitlab.com/tslocum/cview"
+	tview "codeberg.org/tslocum/cview"
 
 	"io/ioutil"
 	"os"

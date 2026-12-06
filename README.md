@@ -11,6 +11,15 @@ To start up
 
 ## Installation
 
+**macOS on Apple Silicon**
+
+From the repository checkout, build with Go 1.26 or later.
+
+```bash
+go build -o bin/darwin/arm64/9ofm .
+./bin/darwin/arm64/9ofm
+```
+
 **Ubuntu/Debian**
 ```bash
 wget https://github.com/mushkevych/9ofm/releases/download/

@@ -2,10 +2,10 @@ package controller
 
 import (
 	"errors"
-	"github.com/gdamore/tcell/v2"
+	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
-	tview "gitlab.com/tslocum/cview"
+	tview "codeberg.org/tslocum/cview"
 
 	log "github.com/sirupsen/logrus"
 	"regexp"
