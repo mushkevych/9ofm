@@ -15,8 +15,22 @@ Both panes start at `/` by default. A positional path sets both panes, and
 On 9front, use paths visible under `/` in your current namespace. To browse a
 device tree by its `#` name, bind it to a directory first and open that directory.
 
-Press `Ctrl+E` from the file panels to open the static editor preview. Press
-`F10` or `Esc`, or click **EXIT**, to return.
+Press `F3` or click **VIEW** to open the selected UTF-8 file in the read-only
+viewer. Press `F3` or `Ctrl+F` for case-sensitive literal search. Use `F7` and
+`F8` to move between matches, and `F10`, `Esc`, or **EXIT** to return.
+`Ctrl+E` opens the static editor preview.
+
+The viewer reads up to 4 MiB by default. Set `9OFM_VIEW_MAX_BYTES` to a positive
+integer to change the limit. It rejects directories, non-regular files, and
+text containing NUL bytes or bare carriage returns. The editor displays CRLF
+as a line break and the
+viewer leaves the source bytes intact.
+
+The viewer rejects known device, control, and stream paths, including
+`/dev`, `/proc`, and, on Plan 9, `/net`, `/net.alt`, `/srv`, and `/env`.
+The reconstructed namespace helper applies its existing 10-second timeout.
+A directly mounted filesystem can expose a blocking read as a regular file
+at an ordinary path. Those local reads are synchronous and have no timeout.
 
 ## Installation
 

@@ -6,6 +6,7 @@ import (
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
 
+	"fmt"
 	log "github.com/sirupsen/logrus"
 	"regexp"
 )
@@ -225,6 +226,16 @@ func (c *FilePanelController) GetSelectedFileNode() *model.FileNode {
 	fileNode := table.GetCell(row, column).Reference
 	node, _ := fileNode.(*model.FileNode)
 	return node
+}
+
+func (c *FilePanelController) ReadSelectedFile(limit int64) (string, []byte, error) {
+	node := c.GetSelectedFileNode()
+	if node == nil {
+		return "", nil, fmt.Errorf("select a file to view")
+	}
+	path := node.AbsPath()
+	data, err := c.filesystem.ReadViewerFile(path, limit)
+	return path, data, err
 }
 
 // IsVisible indicates if the file tree controller is currently initialized

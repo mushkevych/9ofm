@@ -4,9 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
+	"github.com/gdamore/tcell/v3/vt"
+	"github.com/mushkevych/9ofm/commander/model"
 )
 
 func TestEditorPreviewRestoresCommander(t *testing.T) {
@@ -71,5 +74,78 @@ func TestEditorPreviewRestoresCommander(t *testing.T) {
 				t.Fatal("closing changed the selected row")
 			}
 		})
+	}
+}
+
+func TestF3ViewerUsesFocusedPaneSession(t *testing.T) {
+	t.Setenv("9OFM_VIEW_MAX_BYTES", "64")
+	local := t.TempDir()
+	ui := tview.NewApplication()
+	app, err := NewApplication(ui, local, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	virtual := fstest.MapFS{"left/source": {Data: []byte{0xff}}, "right/source": {Data: []byte("right")}}
+	if err := app.switchFilesystem(model.NewReadOnlyFilesystemSession(virtual), "/left", "/right"); err != nil {
+		t.Fatal(err)
+	}
+	pane := app.BetaPanel.GraphicElement().(*tview.Table)
+	pane.Select(2, 0)
+	ui.SetFocus(pane)
+	key := func(k tcell.Key, str string) {
+		event := tcell.NewEventKey(k, str, tcell.ModNone)
+		if event = ui.GetInputCapture()(event); event != nil {
+			ui.GetFocus().InputHandler()(event, ui.SetFocus)
+		}
+	}
+	checkPage := func(want string) {
+		t.Helper()
+		if name, _ := app.pages.GetFrontPage(); name != want {
+			t.Fatalf("front page = %q, want %q", name, want)
+		}
+	}
+
+	key(tcell.KeyF3, "")
+	checkPage(fileViewerPage)
+	key(tcell.KeyF3, "")
+	checkPage(viewerDialogPage)
+	key(tcell.KeyRune, "right")
+	key(tcell.KeyEnter, "")
+	checkPage(fileViewerPage)
+	key(tcell.KeyEscape, "")
+	checkPage(mainPage)
+	if ui.GetFocus() != pane || app.BetaPanel.GetSelectedFileNode().AbsPath() != "/right/source" {
+		t.Fatal("keyboard exit did not restore the right pane")
+	}
+
+	terminal := vt.NewMockTerm(vt.MockOptSize{X: 90, Y: 10})
+	screen, err := tcell.NewTerminfoScreenFromTty(terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(screen.Fini)
+	footer := app.BottomRow.GraphicElement()
+	footer.SetRect(0, 0, 90, 1)
+	footer.Draw(screen)
+	event := tcell.NewEventMouse(15, 0, tcell.ButtonNone, tcell.ModNone)
+	footer.MouseHandler()(tview.MouseLeftClick, event, ui.SetFocus)
+	checkPage(fileViewerPage)
+	key(tcell.KeyF10, "")
+	checkPage(mainPage)
+	if ui.GetFocus() != pane {
+		t.Fatal("mouse open did not retain the active pane")
+	}
+
+	pane.Select(1, 0)
+	key(tcell.KeyF3, "")
+	checkPage(viewerDialogPage)
+	key(tcell.KeyEscape, "")
+	checkPage(mainPage)
+	if ui.GetFocus() != pane {
+		t.Fatal("closing the error dialog did not restore focus")
 	}
 }

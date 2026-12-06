@@ -82,3 +82,67 @@ func TestEditorPageViewportAndFooter(t *testing.T) {
 	page.SetRect(2, 2, 0, 0)
 	page.Draw(screen)
 }
+
+func TestFileViewerSearchAndReadOnlyInput(t *testing.T) {
+	const original = "\t日本語\r\n[needle] one\r\n[needle] two\r\n"
+	var searchOpened int
+	viewer := NewFileViewer("/sample", original, func(query string, submit func(string)) {
+		searchOpened++
+		submit("[needle]")
+	}, func() {})
+	viewer.SetRect(0, 0, 40, 6)
+	viewport := viewer.viewport
+	before := viewport.view.Buf.SaveString(true)
+	if before != original {
+		t.Fatalf("buffer round trip = %q", before)
+	}
+	focus := func(p tview.Primitive) { p.Focus(nil) }
+	viewer.Focus(focus)
+	key := func(k tcell.Key, str string) {
+		viewport.InputHandler()(tcell.NewEventKey(k, str, tcell.ModNone), focus)
+	}
+	checkLine := func(line int) {
+		t.Helper()
+		if cursor := viewport.view.Cursor; cursor.Y != line || !cursor.HasSelection() {
+			t.Fatalf("match cursor = %v, want a selection on line %d", cursor.Loc, line)
+		}
+	}
+	key(tcell.KeyF3, "")
+	checkLine(1)
+	key(tcell.KeyF7, "")
+	checkLine(2)
+	key(tcell.KeyF7, "")
+	checkLine(1)
+	key(tcell.KeyF8, "")
+	checkLine(2)
+
+	// Click visible Search, Next, and Previous buttons.
+	for i, button := range []*tview.Button{viewer.searchButton, viewer.nextButton, viewer.prevButton} {
+		x, y, _, _ := button.GetRect()
+		event := tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone)
+		if consumed, _ := viewer.MouseHandler()(tview.MouseLeftClick, event, focus); !consumed {
+			t.Fatalf("footer button %d did not handle the click", i)
+		}
+		checkLine([]int{1, 2, 1}[i])
+	}
+	if searchOpened != 2 {
+		t.Fatalf("search opened %d times, want keyboard and mouse", searchOpened)
+	}
+
+	for _, k := range []tcell.Key{
+		tcell.KeyBacktab, tcell.KeyBackspace, tcell.KeyDelete, tcell.KeyEnter,
+		tcell.KeyTab, tcell.KeyCtrlX, tcell.KeyCtrlK, tcell.KeyCtrlV,
+		tcell.KeyCtrlZ, tcell.KeyCtrlY, tcell.KeyCtrlS, tcell.KeyF4,
+	} {
+		key(k, "")
+	}
+	key(tcell.KeyRune, "pasted text")
+	if got := viewport.view.Buf.SaveString(true); got != before || viewport.view.Buf.Modified() {
+		t.Fatalf("viewer mutation changed the buffer to %q", got)
+	}
+	viewer.query = "missing"
+	key(tcell.KeyF7, "")
+	if !strings.Contains(viewer.status, "No matches") {
+		t.Fatalf("missing search status = %q", viewer.status)
+	}
+}

@@ -28,6 +28,35 @@ func newEditorViewport(text string) *editorViewport {
 	return &editorViewport{Box: tview.NewBox(), view: view}
 }
 
+func (v *editorViewport) find(query string, down bool) (bool, error) {
+	buffer, cursor := v.view.Buf, v.view.Cursor
+	start, end := buffer.Start(), buffer.End()
+	from := cursor.Loc
+	boundary := start
+	if !down {
+		boundary = end
+		if cursor.HasSelection() {
+			from = cursor.CurSelection[0]
+		}
+	}
+	match, found, err := buffer.FindNext(query, start, end, from, down, false, true)
+	if err == nil && !found && from != boundary {
+		match, found, err = buffer.FindNext(query, start, end, boundary, down, false, true)
+	}
+	if err != nil || !found {
+		return found, err
+	}
+	cursor.SetSelectionStart(match[0])
+	cursor.SetSelectionEnd(match[1])
+	cursor.OrigSelection = cursor.CurSelection
+	cursor.GotoLoc(match[1])
+	_, _, width, height := v.GetRect()
+	if width > 0 && height > 0 {
+		v.view.Relocate()
+	}
+	return true, nil
+}
+
 func (v *editorViewport) SetRect(x, y, width, height int) {
 	_, _, _, previousHeight := v.GetRect()
 	v.Box.SetRect(x, y, width, height)

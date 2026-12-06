@@ -13,18 +13,22 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/mushkevych/9ofm/commander/model"
 )
 
 const namespaceHelperArg = "--9ofm-namespace-helper"
 const exportTimeout = 10 * time.Second
 
 type exportRequest struct {
-	Path string
-	List bool
+	Path      string
+	List      bool
+	ReadLimit int64
 }
 
 type exportReply struct {
 	Entries []exportMetadata
+	Data    []byte
 	Error   string
 }
 
@@ -165,6 +169,11 @@ func (e *namespaceExport) request(name string, list bool) ([]exportMetadata, err
 	return reply.Entries, err
 }
 
+func (e *namespaceExport) ReadViewerFile(name string, limit int64) ([]byte, error) {
+	reply, err := e.exchange(&exportRequest{Path: name, ReadLimit: limit})
+	return reply.Data, err
+}
+
 func (e *namespaceExport) Stat(name string) (fs.FileInfo, error) {
 	entries, err := e.request(name, false)
 	if err != nil {
@@ -223,8 +232,13 @@ func serveNamespaceExport(root fs.FS, input io.Reader, output *json.Encoder) {
 		if decoder.Decode(&request) != nil {
 			return
 		}
-		entries, err := exportDirectory(root, request)
-		reply := exportReply{Entries: entries}
+		var reply exportReply
+		var err error
+		if request.ReadLimit != 0 {
+			reply.Data, err = model.ReadViewerFile(root, request.Path, request.ReadLimit)
+		} else {
+			reply.Entries, err = exportDirectory(root, request)
+		}
 		if err != nil {
 			reply.Error = err.Error()
 		}

@@ -26,6 +26,7 @@ type Application struct {
 	pages          *tview.Pages
 	namespaceKey   func(*tcell.EventKey) bool
 	closeNamespace func()
+	viewerPanel    *controller.FilePanelController
 }
 
 func (app *Application) Renderers() []controller.Renderer {
@@ -127,6 +128,16 @@ func (app *Application) buildLayout() error {
 	app.tviewApp.SetRoot(app.pages, true)
 	app.tviewApp.EnableMouse(true)
 
+	app.viewerPanel = app.AlphaPanel
+	app.tviewApp.SetAfterFocusFunc(func(focus tview.Primitive) {
+		switch focus {
+		case app.AlphaPanel.GraphicElement():
+			app.viewerPanel = app.AlphaPanel
+		case app.BetaPanel.GraphicElement():
+			app.viewerPanel = app.BetaPanel
+		}
+	})
+	app.BottomRow.SetViewerAction(app.openFileViewer)
 	app.tviewApp.SetFocus(app.AlphaPanel.GraphicElement())
 	app.BottomRow.SetFilePanels(app.AlphaPanel, app.BetaPanel)
 	return nil
@@ -148,7 +159,7 @@ func (app *Application) Render() error {
 func (app *Application) registerGlobalKeymaps() error {
 	app.tviewApp.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		name, _ := app.pages.GetFrontPage()
-		if name == editorPreviewPage {
+		if name == editorPreviewPage || name == fileViewerPage || name == viewerDialogPage {
 			if event.Key() == tcell.KeyCtrlC {
 				return nil
 			}
@@ -162,6 +173,11 @@ func (app *Application) registerGlobalKeymaps() error {
 		}
 		var err error
 		switch event.Key() {
+		case tcell.KeyF3:
+			if name == mainPage {
+				app.openFileViewer()
+				return nil
+			}
 		case tcell.KeyCtrlE:
 			if name == mainPage {
 				app.openEditorPreview()

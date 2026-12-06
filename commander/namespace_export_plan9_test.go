@@ -90,12 +90,20 @@ func TestNamespaceExportHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.Close()
-	tree, err := model.NewReadOnlyDirectorySession(second).ReadFileTree("/")
+	session := model.NewReadOnlyDirectorySession(second)
+	tree, err := session.ReadFileTree("/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if marker := tree.GetNodeByName("marker"); marker == nil || marker.AbsPath() != "/marker" {
 		t.Fatalf("expected /marker, got %v", marker)
+	}
+	if _, err := session.ReadViewerFile("/marker", 3); err == nil {
+		t.Fatal("exported file exceeded the viewer limit")
+	}
+	data, err := session.ReadViewerFile("/marker", 6)
+	if err != nil || string(data) != "export" {
+		t.Fatalf("read exported file: %q, %v", data, err)
 	}
 	if err := identity.validate(); err != nil {
 		t.Fatal(err)
