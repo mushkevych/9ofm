@@ -2,7 +2,6 @@ package controller
 
 import (
 	tview "codeberg.org/tslocum/cview"
-	"errors"
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
@@ -22,26 +21,17 @@ var diffTypeColor = map[model.DiffType]tcell.Color{
 
 // FilePanelController holds the UI objects and data models for populating the File Tree Panel.
 type FilePanelController struct {
-	tviewApp       *tview.Application
-	name           string
-	graphicElement GraphicElement
-	ftv            *view.FileTreeView
+	name       string
+	table      *tview.Table
+	filesystem model.FilesystemSession
+	ftv        *view.FileTreeView
 
 	filterRegex *regexp.Regexp
 	listeners   []ViewOptionChangeListener
 }
 
-// NewFilePanelController creates a new FilePanelController object attached the the global [tview] screen object.
-func NewFilePanelController(tviewApp *tview.Application, name string, fileTree *model.FileTreeModel) (controller *FilePanelController, err error) {
-	controller = new(FilePanelController)
-	controller.listeners = make([]ViewOptionChangeListener, 0)
-
-	controller.tviewApp = tviewApp
-	controller.name = name
-	controller.ftv, err = view.NewFileTreeView(fileTree)
-	if err != nil {
-		return nil, err
-	}
+func NewFilePanelController(name string) *FilePanelController {
+	controller := &FilePanelController{name: name}
 
 	table := tview.NewTable()
 	table.SetBorders(false)
@@ -54,7 +44,7 @@ func NewFilePanelController(tviewApp *tview.Application, name string, fileTree *
 	table.SetSelectedFunc(func(row int, column int) {
 		fileNode, ok := table.GetCell(row, column).Reference.(*model.FileNode)
 		if !ok {
-			log.Errorf("unable to cast cell.Reference to model.FileNode")
+			return
 		}
 
 		FILE_NAME_COLUMN_INDEX := 3
@@ -64,9 +54,9 @@ func NewFilePanelController(tviewApp *tview.Application, name string, fileTree *
 			selectedFileName = fileNode.Name
 			fileNode = fileNode.Parent
 		}
-		err = controller.navigateTo(fileNode)
-		if err != nil {
-			log.Errorf("error in table.SetSelectedFunc->navigateTo(%v)", fileNode)
+		if err := controller.navigateTo(fileNode); err != nil {
+			log.WithError(err).Error("navigate to ", fileNode.AbsPath())
+			return
 		}
 
 		newSelectedRow := 1 // row that should be selected after navigateTo function is complete
@@ -108,8 +98,8 @@ func NewFilePanelController(tviewApp *tview.Application, name string, fileTree *
 		return event
 	})
 
-	controller.graphicElement = table
-	return controller, err
+	controller.table = table
+	return controller
 }
 
 func (c *FilePanelController) SetFilterRegex(filterRegex *regexp.Regexp) {
@@ -124,21 +114,39 @@ func (c *FilePanelController) GetPwd() string {
 	return c.ftv.ModelTree.GetPwd()
 }
 
-// navigateTo will enter the directory
+func (c *FilePanelController) InstallFilesystem(filesystem model.FilesystemSession, tree *view.FileTreeView) {
+	c.filesystem = filesystem
+	c.ftv = tree
+	c.table.SetOffset(0, 0)
+	c.table.Select(1, 0)
+	c.renderTable()
+}
+
+func (c *FilePanelController) ReadOnly() bool {
+	return c.filesystem.ReadOnly()
+}
+
+func (c *FilePanelController) Refresh() error {
+	return c.loadDirectory(c.GetPwd())
+}
+
 func (c *FilePanelController) navigateTo(fileNode *model.FileNode) error {
 	if fileNode.IsDir() || fileNode.AbsPath() == "/" {
-		fqfp := fileNode.AbsPath()
-		fileTree, err := model.ReadFileTree(fqfp)
-		if err != nil {
-			return err
-		}
-
-		c.ftv, err = view.NewFileTreeView(fileTree)
-		if err != nil {
-			return err
-		}
+		return c.loadDirectory(fileNode.AbsPath())
 	}
+	return nil
+}
 
+func (c *FilePanelController) loadDirectory(path string) error {
+	tree, err := c.filesystem.ReadFileTree(path)
+	if err != nil {
+		return err
+	}
+	fileView, err := view.NewFileTreeView(tree)
+	if err != nil {
+		return err
+	}
+	c.ftv = fileView
 	return c.Render()
 }
 
@@ -170,10 +178,12 @@ func (c *FilePanelController) toggleShowDiffType(diffType model.DiffType) error 
 func (c *FilePanelController) Render() error {
 	log.Tracef("controller.Render() %s", c.Name())
 
-	table, ok := c.graphicElement.(*tview.Table)
-	if !ok {
-		return errors.New("unable to cast graphicElement to tview.Table")
-	}
+	c.renderTable()
+	return nil
+}
+
+func (c *FilePanelController) renderTable() {
+	table := c.table
 
 	table.Clear()
 	headerColumns := []string{"Permission", "UID:GID", "Size", "Name"}
@@ -204,12 +214,10 @@ func (c *FilePanelController) Render() error {
 		// select top-most row, instead of a header
 		table.Select(1, 0)
 	}
-	return nil
 }
 
-// IsVisible indicates if the file tree controller is currently initialized
 func (c *FilePanelController) GetSelectedFileNode() *model.FileNode {
-	table := c.graphicElement.(*tview.Table)
+	table := c.table
 	row, column := table.GetSelection()
 	if row < 1 || column < 0 {
 		return nil
@@ -231,5 +239,5 @@ func (c *FilePanelController) SetVisible(visible bool) error {
 
 // GetPrimitive returns graphicElement used by tview framework to render the UI interface
 func (c *FilePanelController) GraphicElement() GraphicElement {
-	return c.graphicElement
+	return c.table
 }

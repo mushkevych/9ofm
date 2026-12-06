@@ -4,48 +4,83 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
 
-// ReadFileTree reads directory specified by the fqfp (Fully Qualified File AbsPath)
+// FilesystemSession resolves logical paths against one filesystem root.
+type FilesystemSession struct {
+	root  fs.FS
+	local bool
+}
+
+func NewLocalFilesystemSession() FilesystemSession {
+	return FilesystemSession{root: os.DirFS("/"), local: true}
+}
+
+func NewReadOnlyFilesystemSession(root fs.FS) FilesystemSession {
+	return FilesystemSession{root: root}
+}
+
+func (s FilesystemSession) ReadOnly() bool {
+	return !s.local
+}
+
+// ReadFileTree reads a directory in the current process namespace.
 func ReadFileTree(fqfp string) (*FileTreeModel, error) {
-	fqfp, err := filepath.Abs(fqfp)
-	if err != nil {
-		return nil, err
+	return NewLocalFilesystemSession().ReadFileTree(fqfp)
+}
+
+func (s FilesystemSession) ReadFileTree(fqfp string) (*FileTreeModel, error) {
+	if s.local {
+		var err error
+		fqfp, err = filepath.Abs(fqfp)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if !strings.HasPrefix(fqfp, "/") {
 		return nil, fmt.Errorf("open %q through a path under / in the current namespace", fqfp)
 	}
-	root, err := os.Stat(fqfp)
+	fqfp = path.Clean(fqfp)
+	stat := func(logicalPath string) (os.FileInfo, error) {
+		return fs.Stat(s.root, filesystemPath(logicalPath))
+	}
+	root, err := stat(fqfp)
 	if err != nil {
 		return nil, err
 	}
 	if !root.IsDir() {
 		return nil, fmt.Errorf("%q is not a directory", fqfp)
 	}
-	entries, err := readNamespaceDirectory(fqfp)
+	entries, err := readNamespaceDirectory(s.root, filesystemPath(fqfp))
 	if err != nil {
 		return nil, err
 	}
 	fileTree := NewFileTreeModel()
-	if _, _, err := fileTree.AddPath(fqfp, NewFileInfo(fqfp, root, nil)); err != nil {
+	if _, _, err := fileTree.addPath(fqfp, NewFileInfo(fqfp, root, nil), stat); err != nil {
 		return nil, err
 	}
 	for _, entry := range entries {
-		path := filepath.Join(fqfp, entry.name)
-		if _, _, err := fileTree.AddPath(path, NewFileInfo(path, entry.info, nil)); err != nil {
+		child := path.Join(fqfp, entry.name)
+		if _, _, err := fileTree.addPath(child, NewFileInfo(child, entry.info, nil), stat); err != nil {
 			return nil, err
 		}
 	}
-
-	// Add parent directory reference ".."
 	if err := fileTree.SetPwd(fqfp); err != nil {
 		return nil, err
 	}
-
 	return fileTree, nil
+}
+
+func filesystemPath(logicalPath string) string {
+	if logicalPath == "/" {
+		return "."
+	}
+	return strings.TrimPrefix(logicalPath, "/")
 }
 
 type namespaceEntry struct {
@@ -53,8 +88,8 @@ type namespaceEntry struct {
 	info os.FileInfo
 }
 
-func readNamespaceDirectory(dir string) ([]namespaceEntry, error) {
-	entries, err := os.ReadDir(dir)
+func readNamespaceDirectory(fsys fs.FS, dir string) ([]namespaceEntry, error) {
+	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +104,7 @@ func readNamespaceDirectory(dir string) ([]namespaceEntry, error) {
 			for i < len(entries) && entries[i].Name() == name {
 				i++
 			}
-			info, err = os.Lstat(filepath.Join(dir, name))
+			info, err = fs.Lstat(fsys, path.Join(dir, name))
 		} else {
 			info, err = entry.Info()
 		}
@@ -136,7 +171,7 @@ func copyDirectory(source, destination string, sourceInfo os.FileInfo) error {
 		directories = append(directories, directory{to, info.Mode().Perm()})
 		parents = append(parents, info)
 
-		entries, err := readNamespaceDirectory(from)
+		entries, err := readNamespaceDirectory(os.DirFS(from), ".")
 		if err != nil {
 			return err
 		}

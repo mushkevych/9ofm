@@ -6,7 +6,6 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/system"
-	"github.com/mushkevych/9ofm/commander/view"
 	log "github.com/sirupsen/logrus"
 	"os"
 	"path/filepath"
@@ -146,22 +145,11 @@ func (c *FxxController) dummy() error {
 	return nil
 }
 
-func (c *FxxController) refreshFilePanel(fpc *FilePanelController) error {
-	if fpc == nil {
-		return nil
+func (c *FxxController) checkWritable() error {
+	if c.sourceFilePanel.ReadOnly() || c.targetFilePanel.ReadOnly() {
+		return fmt.Errorf("the selected filesystem is read-only")
 	}
-
-	fileTree, err := model.ReadFileTree(fpc.ftv.ModelTree.GetPwd())
-	if err != nil {
-		return err
-	}
-
-	fpc.ftv, err = view.NewFileTreeView(fileTree)
-	if err != nil {
-		return err
-	}
-
-	return fpc.Render()
+	return nil
 }
 
 // ignoreInput is used as a validator function
@@ -172,6 +160,9 @@ func ignoreInput(text string, ch rune) bool {
 func (c *FxxController) F2() error {
 	if c.sourceFilePanel == nil || c.targetFilePanel == nil {
 		return nil
+	}
+	if err := c.checkWritable(); err != nil {
+		return err
 	}
 
 	formId := "formRename"
@@ -199,7 +190,7 @@ func (c *FxxController) F2() error {
 				system.MessageBus.Error(err.Error())
 			}
 
-			err = c.refreshFilePanel(c.sourceFilePanel)
+			err = c.sourceFilePanel.Refresh()
 			if err != nil {
 				system.MessageBus.Error(err.Error())
 			}
@@ -217,6 +208,9 @@ func (c *FxxController) F2() error {
 func (c *FxxController) F5() error {
 	if c.sourceFilePanel == nil || c.targetFilePanel == nil {
 		return nil
+	}
+	if err := c.checkWritable(); err != nil {
+		return err
 	}
 
 	sourceFileNode := c.sourceFilePanel.GetSelectedFileNode()
@@ -245,7 +239,7 @@ func (c *FxxController) F5() error {
 		case "OK":
 			if err := model.CopyPath(sourceFileNode.AbsPath(), targetFile); err != nil {
 				system.MessageBus.Error(err.Error())
-			} else if err := c.refreshFilePanel(targetPanel); err != nil {
+			} else if err := targetPanel.Refresh(); err != nil {
 				system.MessageBus.Error(err.Error())
 			}
 
@@ -262,6 +256,9 @@ func (c *FxxController) F5() error {
 func (c *FxxController) F6() error {
 	if c.sourceFilePanel == nil || c.targetFilePanel == nil {
 		return nil
+	}
+	if err := c.checkWritable(); err != nil {
+		return err
 	}
 
 	formId := "formMove"
@@ -287,7 +284,7 @@ func (c *FxxController) F6() error {
 				system.MessageBus.Error(err.Error())
 			}
 
-			err = c.refreshFilePanel(c.sourceFilePanel)
+			err = c.sourceFilePanel.Refresh()
 			if err != nil {
 				system.MessageBus.Error(err.Error())
 			}
@@ -305,6 +302,9 @@ func (c *FxxController) F6() error {
 func (c *FxxController) F7() error {
 	if c.sourceFilePanel == nil || c.targetFilePanel == nil {
 		return nil
+	}
+	if err := c.checkWritable(); err != nil {
+		return err
 	}
 
 	formId := "formMkdir"
@@ -325,7 +325,7 @@ func (c *FxxController) F7() error {
 				system.MessageBus.Error(err.Error())
 			}
 
-			err = c.refreshFilePanel(c.sourceFilePanel)
+			err = c.sourceFilePanel.Refresh()
 			if err != nil {
 				system.MessageBus.Error(err.Error())
 			}
@@ -343,6 +343,9 @@ func (c *FxxController) F7() error {
 func (c *FxxController) F8() error {
 	if c.sourceFilePanel == nil || c.targetFilePanel == nil {
 		return nil
+	}
+	if err := c.checkWritable(); err != nil {
+		return err
 	}
 
 	formId := "formRmdir"
@@ -363,7 +366,7 @@ func (c *FxxController) F8() error {
 				system.MessageBus.Error(err.Error())
 			}
 
-			err = c.refreshFilePanel(c.sourceFilePanel)
+			err = c.sourceFilePanel.Refresh()
 			if err != nil {
 				system.MessageBus.Error(err.Error())
 			}
@@ -397,7 +400,7 @@ func (c *FxxController) F10() error {
 func (c *FxxController) hideModalForm(formId string) {
 	c.pages.HidePage(formId)
 	c.pages.RemovePage(formId)
-	c.tviewApp.SetFocus(c.sourceFilePanel.graphicElement)
+	c.tviewApp.SetFocus(c.sourceFilePanel.GraphicElement())
 }
 
 func (c *FxxController) showModalForm(formId string, form tview.Primitive) {

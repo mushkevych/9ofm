@@ -79,12 +79,14 @@ func TestReadOnlyNamespaceExport(t *testing.T) {
 	checkNamespaceMarker(t, localMarker, "local")
 	checkNamespaceMarker(t, exportedMarker, "target")
 
-	tree, err := ReadFileTree(mountpoint)
+	session := NewReadOnlyFilesystemSession(os.DirFS(mountpoint))
+	tree, err := session.ReadFileTree("/")
 	if err != nil {
 		t.Fatalf("list mounted namespace: %v", err)
 	}
-	if tree.GetNodeByName("marker") == nil {
-		t.Fatal("mounted namespace is missing its marker")
+	marker := tree.GetNodeByName("marker")
+	if marker == nil || marker.AbsPath() != "/marker" {
+		t.Fatalf("mounted namespace did not expose the logical path /marker: %v", marker)
 	}
 
 	if writable, err := os.OpenFile(targetMarker, os.O_WRONLY, 0); err != nil {

@@ -7,6 +7,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/controller"
 	"github.com/mushkevych/9ofm/commander/model"
+	"github.com/mushkevych/9ofm/commander/view"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -50,35 +51,41 @@ func NewApplication(tviewApp *tview.Application, alphaRoot, betaRoot string) (*A
 }
 
 func buildControllers(tviewApp *tview.Application, alphaRoot, betaRoot string) (*Application, error) {
-	alphaFileTree, err := model.ReadFileTree(alphaRoot)
-	if err != nil {
-		return nil, fmt.Errorf("panel A: %w", err)
-	}
-	AlphaPanel, err := controller.NewFilePanelController(tviewApp, "alphaFilePanel", alphaFileTree)
-	if err != nil {
-		return nil, err
-	}
-
-	betaFileTree, err := model.ReadFileTree(betaRoot)
-	if err != nil {
-		return nil, fmt.Errorf("panel B: %w", err)
-	}
-	BetaPanel, err := controller.NewFilePanelController(tviewApp, "betaFilePanel", betaFileTree)
-	if err != nil {
-		return nil, err
-	}
-
 	pages := tview.NewPages()
 	application := &Application{
 		tviewApp:   tviewApp,
-		AlphaPanel: AlphaPanel,
-		BetaPanel:  BetaPanel,
+		AlphaPanel: controller.NewFilePanelController("alphaFilePanel"),
+		BetaPanel:  controller.NewFilePanelController("betaFilePanel"),
 		BottomRow:  controller.NewFxxController(tviewApp, pages),
 		flexLayout: tview.NewFlex(),
 		pages:      pages,
 	}
 
+	if err := application.switchFilesystem(model.NewLocalFilesystemSession(), alphaRoot, betaRoot); err != nil {
+		return nil, err
+	}
+
 	return application, nil
+}
+
+func (app *Application) switchFilesystem(filesystem model.FilesystemSession, alphaRoot, betaRoot string) error {
+	panels := [...]*controller.FilePanelController{app.AlphaPanel, app.BetaPanel}
+	paths := [...]string{alphaRoot, betaRoot}
+	var views [len(panels)]*view.FileTreeView
+	for i, path := range paths {
+		tree, err := filesystem.ReadFileTree(path)
+		if err != nil {
+			return fmt.Errorf("panel %c: %w", 'A'+i, err)
+		}
+		views[i], err = view.NewFileTreeView(tree)
+		if err != nil {
+			return fmt.Errorf("panel %c: %w", 'A'+i, err)
+		}
+	}
+	for i, panel := range panels {
+		panel.InstallFilesystem(filesystem, views[i])
+	}
+	return nil
 }
 
 func (app *Application) buildLayout() error {
