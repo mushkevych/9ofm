@@ -12,6 +12,13 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if handled, err := runReconstructionProbe(os.Args[1:]); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if RunNamespaceHelper(os.Args[1:]) {
 		return
 	}
