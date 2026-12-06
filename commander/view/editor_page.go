@@ -1,18 +1,21 @@
 package view
 
 import (
+	"fmt"
+
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
 )
 
 type EditorPage struct {
 	*tview.Box
-	viewport                                         *editorViewport
-	title                                            string
-	status                                           string
-	query                                            string
-	search                                           func(string, func(string))
-	searchButton, nextButton, prevButton, exitButton *tview.Button
+	viewport                                                        *editorViewport
+	title                                                           string
+	status                                                          string
+	query                                                           string
+	search                                                          func(string, func(string))
+	replace                                                         func(string, func(string, string))
+	searchButton, replaceButton, nextButton, prevButton, exitButton *tview.Button
 }
 
 func NewEditorPage(text string, exit func()) *EditorPage {
@@ -31,6 +34,38 @@ func NewFileViewer(path, text string, search func(string, func(string)), exit fu
 	return page
 }
 
+func NewFileEditor(path, text string, search func(string, func(string)), replace func(string, func(string, string)), exit func()) (*EditorPage, error) {
+	page := NewFileViewer(path, text, search, exit)
+	page.title = "EDIT — " + path
+	if err := page.viewport.enableEditing(text, func(status string) { page.status = status }); err != nil {
+		return nil, err
+	}
+	page.replace = replace
+	page.replaceButton = tview.NewButton("F4: REPLACE")
+	page.replaceButton.SetSelectedFunc(page.openReplace)
+	return page, nil
+}
+
+func (p *EditorPage) Dirty() bool {
+	return p.viewport.edit != nil && p.viewport.edit.dirty
+}
+
+func (p *EditorPage) openReplace() {
+	p.replace(p.query, func(query, replacement string) {
+		if query == "" {
+			p.status = "Enter text to replace"
+			return
+		}
+		count, err := p.viewport.replaceAll(query, replacement)
+		p.status = fmt.Sprintf("Replaced %d matches", count)
+		if err != nil {
+			p.status = err.Error()
+		} else {
+			p.query = query
+		}
+	})
+}
+
 func newEditorPage(title, text string, exit func()) *EditorPage {
 	page := &EditorPage{
 		Box:        tview.NewBox(),
@@ -40,9 +75,22 @@ func newEditorPage(title, text string, exit func()) *EditorPage {
 	}
 	page.exitButton.SetSelectedFunc(exit)
 	page.viewport.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		if !event.Pressed() {
+			return nil
+		}
+		if event.Key() == tcell.KeyRune && event.Modifiers() == tcell.ModCtrl && len(event.Str()) == 1 {
+			ch := event.Str()[0]
+			if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') {
+				event = tcell.NewEventKey(tcell.KeyRune, event.Str(), tcell.ModCtrl)
+			}
+		}
 		switch event.Key() {
 		case tcell.KeyEscape, tcell.KeyF10:
 			exit()
+			return nil
+		}
+		if event.Key() == tcell.KeyF4 && page.replace != nil {
+			page.openReplace()
 			return nil
 		}
 		if page.search != nil {
@@ -115,7 +163,7 @@ func (p *EditorPage) SetRect(x, y, width, height int) {
 			exitLabel = "EXIT"
 		}
 		remaining := width - len(exitLabel)
-		for i, button := range []*tview.Button{p.searchButton, p.nextButton, p.prevButton} {
+		for i, button := range p.footerOptions() {
 			if i == 0 {
 				button.SetLabel(searchLabel)
 			}
@@ -147,6 +195,9 @@ func (p *EditorPage) Draw(screen tcell.Screen) {
 		if p.status != "" {
 			title = p.status + " — " + title
 		}
+		if p.Dirty() {
+			title = "[MOD] " + title
+		}
 		tview.Print(screen, []byte(tview.Escape(title)), x, y, width, tview.AlignLeft, tview.Styles.TitleColor)
 	}
 	p.viewport.Draw(screen)
@@ -170,8 +221,15 @@ func (p *EditorPage) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, f
 }
 
 func (p *EditorPage) footerButtons() []*tview.Button {
+	return append(p.footerOptions(), p.exitButton)
+}
+
+func (p *EditorPage) footerOptions() []*tview.Button {
 	if p.searchButton == nil {
-		return []*tview.Button{p.exitButton}
+		return nil
 	}
-	return []*tview.Button{p.searchButton, p.nextButton, p.prevButton, p.exitButton}
+	if p.replaceButton != nil {
+		return []*tview.Button{p.searchButton, p.replaceButton, p.nextButton, p.prevButton}
+	}
+	return []*tview.Button{p.searchButton, p.nextButton, p.prevButton}
 }

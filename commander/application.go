@@ -18,15 +18,15 @@ const (
 )
 
 type Application struct {
-	tviewApp       *tview.Application
-	AlphaPanel     *controller.FilePanelController
-	BetaPanel      *controller.FilePanelController
-	BottomRow      *controller.FxxController
-	flexLayout     *tview.Flex
-	pages          *tview.Pages
-	namespaceKey   func(*tcell.EventKey) bool
-	closeNamespace func()
-	viewerPanel    *controller.FilePanelController
+	tviewApp        *tview.Application
+	AlphaPanel      *controller.FilePanelController
+	BetaPanel       *controller.FilePanelController
+	BottomRow       *controller.FxxController
+	flexLayout      *tview.Flex
+	pages           *tview.Pages
+	namespaceKey    func(*tcell.EventKey) bool
+	closeNamespace  func()
+	activeFilePanel *controller.FilePanelController
 }
 
 func (app *Application) Renderers() []controller.Renderer {
@@ -128,16 +128,16 @@ func (app *Application) buildLayout() error {
 	app.tviewApp.SetRoot(app.pages, true)
 	app.tviewApp.EnableMouse(true)
 
-	app.viewerPanel = app.AlphaPanel
+	app.activeFilePanel = app.AlphaPanel
 	app.tviewApp.SetAfterFocusFunc(func(focus tview.Primitive) {
 		switch focus {
 		case app.AlphaPanel.GraphicElement():
-			app.viewerPanel = app.AlphaPanel
+			app.activeFilePanel = app.AlphaPanel
 		case app.BetaPanel.GraphicElement():
-			app.viewerPanel = app.BetaPanel
+			app.activeFilePanel = app.BetaPanel
 		}
 	})
-	app.BottomRow.SetViewerAction(app.openFileViewer)
+	app.BottomRow.SetFileActions(app.openFileViewer, app.openFileEditor)
 	app.tviewApp.SetFocus(app.AlphaPanel.GraphicElement())
 	app.BottomRow.SetFilePanels(app.AlphaPanel, app.BetaPanel)
 	return nil
@@ -159,8 +159,15 @@ func (app *Application) Render() error {
 func (app *Application) registerGlobalKeymaps() error {
 	app.tviewApp.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		name, _ := app.pages.GetFrontPage()
-		if name == editorPreviewPage || name == fileViewerPage || name == viewerDialogPage {
+		if name == editorPreviewPage || name == fileViewerPage || name == fileEditorPage || name == viewerDialogPage {
 			if event.Key() == tcell.KeyCtrlC {
+				if name == fileEditorPage {
+					if focus := app.tviewApp.GetFocus(); focus != nil {
+						if handler := focus.InputHandler(); handler != nil {
+							handler(event, app.tviewApp.SetFocus)
+						}
+					}
+				}
 				return nil
 			}
 			return event
@@ -173,9 +180,9 @@ func (app *Application) registerGlobalKeymaps() error {
 		}
 		var err error
 		switch event.Key() {
-		case tcell.KeyF3:
+		case tcell.KeyF3, tcell.KeyF4:
 			if name == mainPage {
-				app.openFileViewer()
+				app.openSelectedText(event.Key() == tcell.KeyF4)
 				return nil
 			}
 		case tcell.KeyCtrlE:

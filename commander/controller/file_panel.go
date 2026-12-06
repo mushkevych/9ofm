@@ -228,12 +228,16 @@ func (c *FilePanelController) GetSelectedFileNode() *model.FileNode {
 	return node
 }
 
-func (c *FilePanelController) ReadSelectedFile(limit int64) (string, []byte, error) {
+func (c *FilePanelController) ReadSelectedFile(limit int64, editing bool) (string, []byte, error) {
 	node := c.GetSelectedFileNode()
 	if node == nil {
-		return "", nil, fmt.Errorf("select a file to view")
+		return "", nil, fmt.Errorf("select a file")
 	}
 	path := node.AbsPath()
+	if editing {
+		data, err := c.filesystem.ReadEditorFile(path, limit)
+		return path, data, err
+	}
 	data, err := c.filesystem.ReadViewerFile(path, limit)
 	return path, data, err
 }

@@ -22,6 +22,7 @@ type FxxController struct {
 	sourceFilePanel *FilePanelController
 	targetFilePanel *FilePanelController
 	openViewer      func()
+	openEditor      func()
 }
 
 // NewFxxController creates a new controller object attached the the global [tview] screen object.
@@ -51,7 +52,11 @@ func NewFxxController(tviewApp *tview.Application, pages *tview.Pages) (controll
 			controller.openViewer()
 		}
 	})
-	buttonF4 := buttonFactory("F4: EDIT", nil)
+	buttonF4 := buttonFactory("F4: EDIT", func() {
+		if controller.openEditor != nil {
+			controller.openEditor()
+		}
+	})
 	buttonF5 := buttonFactory("F5: COPY", func() {
 		if err := controller.F5(); err != nil {
 			system.MessageBus.Error(err.Error())
@@ -102,8 +107,9 @@ func NewFxxController(tviewApp *tview.Application, pages *tview.Pages) (controll
 	return controller
 }
 
-func (c *FxxController) SetViewerAction(open func()) {
-	c.openViewer = open
+func (c *FxxController) SetFileActions(view, edit func()) {
+	c.openViewer = view
+	c.openEditor = edit
 }
 
 func (c *FxxController) Name() string {

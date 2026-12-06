@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
@@ -32,14 +33,23 @@ func (app *Application) openEditorPreview() {
 
 const (
 	fileViewerPage   = "fileViewer"
+	fileEditorPage   = "fileEditor"
 	viewerDialogPage = "viewerDialog"
 )
 
 func (app *Application) openFileViewer() {
+	app.openSelectedText(false)
+}
+
+func (app *Application) openFileEditor() {
+	app.openSelectedText(true)
+}
+
+func (app *Application) openSelectedText(editing bool) {
 	if name, _ := app.pages.GetFrontPage(); name != mainPage {
 		return
 	}
-	panel := app.viewerPanel
+	panel := app.activeFilePanel
 	focus := panel.GraphicElement()
 	limit := model.DefaultViewerLimit
 	if value := os.Getenv("9OFM_VIEW_MAX_BYTES"); value != "" {
@@ -50,25 +60,82 @@ func (app *Application) openFileViewer() {
 			return
 		}
 	}
-	path, data, err := panel.ReadSelectedFile(limit)
+	path, data, err := panel.ReadSelectedFile(limit, editing)
 	if err != nil {
-		message := "Cannot open viewer"
-		if path != "" {
-			message = fmt.Sprintf("Cannot view %s", path)
-		}
-		app.showViewerError(message+"\n"+err.Error(), focus)
+		app.showFileError(path, editing, err, focus)
 		return
 	}
 	var page *view.EditorPage
-	page = view.NewFileViewer(path, string(data), func(query string, submit func(string)) {
+	pageName := fileViewerPage
+	search := func(query string, submit func(string)) {
 		app.showViewerSearch(query, submit, page)
-	}, func() {
+	}
+	closePage := func() {
 		app.pages.SwitchToPage(mainPage)
-		app.pages.RemovePage(fileViewerPage)
+		app.pages.RemovePage(pageName)
 		app.tviewApp.SetFocus(focus)
-	})
-	app.pages.AddAndSwitchToPage(fileViewerPage, page, true)
+	}
+	if editing {
+		pageName = fileEditorPage
+		page, err = view.NewFileEditor(path, string(data), search, func(query string, submit func(string, string)) {
+			app.showEditorReplace(query, submit, page)
+		}, func() {
+			if page.Dirty() {
+				app.confirmDiscard(page, closePage)
+			} else {
+				closePage()
+			}
+		})
+		if err != nil {
+			app.showFileError(path, true, err, focus)
+			return
+		}
+	} else {
+		page = view.NewFileViewer(path, string(data), search, closePage)
+	}
+	app.pages.AddAndSwitchToPage(pageName, page, true)
 	app.tviewApp.SetFocus(page)
+}
+
+func (app *Application) showFileError(path string, editing bool, err error, focus tview.Primitive) {
+	action := "view"
+	if editing {
+		action = "edit"
+	}
+	message := strings.TrimSpace(fmt.Sprintf("Cannot %s %s", action, path))
+	app.showViewerError(message+"\n"+err.Error(), focus)
+}
+
+func (app *Application) confirmDiscard(focus tview.Primitive, discard func()) {
+	dialog := tview.NewModal()
+	dialog.SetText("Discard unsaved changes?")
+	dialog.AddButtons([]string{"Discard", "Cancel"})
+	dialog.SetFocus(1)
+	dialog.SetDoneFunc(func(index int, _ string) {
+		app.closeViewerDialog(focus)
+		if index == 0 {
+			discard()
+		}
+	})
+	app.showViewerDialog(dialog)
+}
+
+func (app *Application) showEditorReplace(query string, submit func(string, string), focus tview.Primitive) {
+	dialog := tview.NewModal()
+	dialog.SetText("Replace all literal matches")
+	form := dialog.GetForm()
+	form.AddInputField("Find ", query, 24, nil, nil)
+	form.AddInputField("Replace with ", "", 24, nil, nil)
+	find := form.GetFormItem(0).(*tview.InputField)
+	replacement := form.GetFormItem(1).(*tview.InputField)
+	dialog.AddButtons([]string{"Replace all", "Cancel"})
+	dialog.SetDoneFunc(func(index int, _ string) {
+		app.closeViewerDialog(focus)
+		if index == 0 {
+			submit(find.GetText(), replacement.GetText())
+		}
+	})
+	app.showViewerDialog(dialog)
 }
 
 func (app *Application) showViewerError(message string, focus tview.Primitive) {

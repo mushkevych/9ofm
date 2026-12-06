@@ -25,7 +25,7 @@ func TestReadViewerFile(t *testing.T) {
 		err   string
 	}{
 		{"/src/text", 11, "日本語\r\n", ""},
-		{"/src/text", 10, "", "viewer limit"},
+		{"/src/text", 10, "", "text limit"},
 		{"/src/empty", 1, "", ""},
 		{"/src/nul", 20, "", "requires UTF-8"},
 		{"/src/invalid", 20, "", "requires UTF-8"},
@@ -76,7 +76,21 @@ func (f generatedFS) Open(name string) (fs.File, error) {
 func TestReadViewerFileBoundsGeneratedContents(t *testing.T) {
 	root := generatedFS{FS: fstest.MapFS{"generated": {Data: []byte("excess")}}}
 	_, err := ReadViewerFile(root, "generated", 4)
-	if err == nil || !strings.Contains(err.Error(), "viewer limit") {
-		t.Fatalf("expected viewer limit error, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "text limit") {
+		t.Fatalf("expected text limit error, got %v", err)
+	}
+}
+
+func TestReadEditorFileRejectsSpecialModes(t *testing.T) {
+	for _, mode := range []fs.FileMode{fs.ModeAppend, fs.ModeExclusive, fs.ModeTemporary} {
+		t.Run(mode.String(), func(t *testing.T) {
+			root := fstest.MapFS{"special": {Mode: mode | 0o600, Data: []byte("source")}}
+			if _, err := readTextFile(root, "special", 64, true); err == nil {
+				t.Fatal("editing opened a special file")
+			}
+			if _, err := ReadViewerFile(root, "special", 64); err != nil {
+				t.Fatalf("viewing a regular file with special mode bits: %v", err)
+			}
+		})
 	}
 }

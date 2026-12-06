@@ -27,10 +27,22 @@ as a line break and the
 viewer leaves the source bytes intact.
 
 The viewer rejects known device, control, and stream paths, including
-`/dev`, `/proc`, and, on Plan 9, `/net`, `/net.alt`, `/srv`, and `/env`.
+`/dev`, `/proc`, and, on Plan 9, `/net`, `/net.alt`, `/srv`, `/env`, and `/fd`.
 The reconstructed namespace helper applies its existing 10-second timeout.
 A directly mounted filesystem can expose a blocking read as a regular file
 at an ordinary path. Those local reads are synchronous and have no timeout.
+
+Press `F4` or click **EDIT** to edit the selected file in memory. Use
+`Ctrl+Z` and `Ctrl+Y` for undo and redo, `Ctrl+V` to paste from the system
+clipboard, and `F4` inside the editor for literal replace-all. Bracketed
+terminal paste requires a paste-event route in cview. The editor
+marks modified buffers with **[MOD]**. Exiting a modified buffer offers
+**Discard** and **Cancel**. Saving is deferred to a later increment.
+
+Editing uses the same size limit as viewing. It requires a writable
+filesystem session and file write-permission bits. The editor rejects
+special mode bits, mixed line endings, and combining Unicode marks. F3 is
+available for viewing mixed line endings and text with combining marks.
 
 ## Installation
 

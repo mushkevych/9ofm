@@ -9,6 +9,7 @@ import (
 type editorViewport struct {
 	*tview.Box
 	view     *editor.View
+	edit     *editBuffer
 	dragging bool
 }
 
@@ -84,7 +85,14 @@ func (v *editorViewport) Draw(screen tcell.Screen) {
 func (v *editorViewport) InputHandler() func(*tcell.EventKey, func(tview.Primitive)) {
 	return v.WrapInputHandler(func(event *tcell.EventKey, _ func(tview.Primitive)) {
 		_, _, width, height := v.GetRect()
-		if width <= 0 || height <= 0 || event.Modifiers() != tcell.ModNone {
+		if width <= 0 || height <= 0 {
+			return
+		}
+		if v.edit != nil {
+			v.editKey(event)
+			return
+		}
+		if event.Modifiers() != tcell.ModNone {
 			return
 		}
 		switch event.Key() {

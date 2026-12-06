@@ -27,11 +27,26 @@ func (s FilesystemSession) ReadViewerFile(logicalPath string, limit int64) ([]by
 	return reader.ReadViewerFile(filesystemPath(path.Clean(logicalPath)), limit)
 }
 
+func (s FilesystemSession) ReadEditorFile(logicalPath string, limit int64) ([]byte, error) {
+	root, ok := s.root.(fsDirectoryReader)
+	if s.ReadOnly() || !ok {
+		return nil, fmt.Errorf("this filesystem session is read-only")
+	}
+	if !strings.HasPrefix(logicalPath, "/") {
+		return nil, fmt.Errorf("expected a path under /")
+	}
+	return readTextFile(root.FS, filesystemPath(path.Clean(logicalPath)), limit, true)
+}
+
 func (r fsDirectoryReader) ReadViewerFile(name string, limit int64) ([]byte, error) {
 	return ReadViewerFile(r.FS, name, limit)
 }
 
 func ReadViewerFile(root fs.FS, name string, limit int64) ([]byte, error) {
+	return readTextFile(root, name, limit, false)
+}
+
+func readTextFile(root fs.FS, name string, limit int64, editing bool) ([]byte, error) {
 	if limit <= 0 || limit == math.MaxInt64 {
 		return nil, fmt.Errorf("invalid viewer byte limit")
 	}
@@ -48,7 +63,7 @@ func ReadViewerFile(root fs.FS, name string, limit int64) ([]byte, error) {
 	}
 	if runtime.GOOS == "plan9" {
 		switch top {
-		case "net", "net.alt", "srv", "env":
+		case "net", "net.alt", "srv", "env", "fd":
 			return nil, fmt.Errorf("viewing files in /%s is disabled", top)
 		}
 		switch path.Base(name) {
@@ -60,14 +75,8 @@ func ReadViewerFile(root fs.FS, name string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if info.IsDir() {
-		return nil, fmt.Errorf("select a file instead of a directory")
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("viewing is limited to regular files")
-	}
-	if info.Size() > limit {
-		return nil, fmt.Errorf("file exceeds the %d-byte viewer limit", limit)
+	if err := checkTextFile(info, limit, editing); err != nil {
+		return nil, err
 	}
 
 	file, err := root.Open(name)
@@ -79,13 +88,9 @@ func ReadViewerFile(root fs.FS, name string, limit int64) ([]byte, error) {
 		_ = file.Close()
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
+	if err := checkTextFile(info, limit, editing); err != nil {
 		_ = file.Close()
-		return nil, fmt.Errorf("viewing is limited to regular files")
-	}
-	if info.Size() > limit {
-		_ = file.Close()
-		return nil, fmt.Errorf("file exceeds the %d-byte viewer limit", limit)
+		return nil, err
 	}
 	data, readErr := io.ReadAll(io.LimitReader(file, limit+1))
 	closeErr := file.Close()
@@ -96,7 +101,7 @@ func ReadViewerFile(root fs.FS, name string, limit int64) ([]byte, error) {
 		return nil, closeErr
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("file exceeds the %d-byte viewer limit", limit)
+		return nil, fmt.Errorf("file exceeds the %d-byte text limit", limit)
 	}
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return nil, fmt.Errorf("viewing requires UTF-8 text without NUL bytes")
@@ -112,4 +117,21 @@ func ReadViewerFile(root fs.FS, name string, limit int64) ([]byte, error) {
 		}
 	}
 	return data, nil
+}
+
+func checkTextFile(info fs.FileInfo, limit int64, editing bool) error {
+	mode := info.Mode()
+	switch {
+	case info.IsDir():
+		return fmt.Errorf("select a file instead of a directory")
+	case !mode.IsRegular():
+		return fmt.Errorf("only regular files can be opened")
+	case editing && mode&(fs.ModeAppend|fs.ModeExclusive|fs.ModeTemporary) != 0:
+		return fmt.Errorf("this file has special mode bits and cannot be edited")
+	case editing && mode.Perm()&0o222 == 0:
+		return fmt.Errorf("this file has no write permission bits")
+	case info.Size() > limit:
+		return fmt.Errorf("file exceeds the %d-byte text limit", limit)
+	}
+	return nil
 }

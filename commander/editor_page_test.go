@@ -10,6 +10,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/gdamore/tcell/v3/vt"
 	"github.com/mushkevych/9ofm/commander/model"
+	"github.com/mushkevych/9ofm/commander/view"
 )
 
 func TestEditorPreviewRestoresCommander(t *testing.T) {
@@ -148,4 +149,103 @@ func TestF3ViewerUsesFocusedPaneSession(t *testing.T) {
 	if ui.GetFocus() != pane {
 		t.Fatal("closing the error dialog did not restore focus")
 	}
+}
+
+func TestF4EditorExitAndPermissions(t *testing.T) {
+	t.Setenv("9OFM_VIEW_MAX_BYTES", "64")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "source")
+	const original = "\t原文\r\n"
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ui := tview.NewApplication()
+	app, err := NewApplication(ui, dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	pane := app.AlphaPanel.GraphicElement().(*tview.Table)
+	pane.Select(2, 0)
+	key := func(k tcell.Key, str string) {
+		event := tcell.NewEventKey(k, str, tcell.ModNone)
+		if event = ui.GetInputCapture()(event); event != nil {
+			ui.GetFocus().InputHandler()(event, ui.SetFocus)
+		}
+	}
+	checkPage := func(want string) tview.Primitive {
+		t.Helper()
+		name, page := app.pages.GetFrontPage()
+		if name != want {
+			t.Fatalf("front page = %q, want %q", name, want)
+		}
+		return page
+	}
+	key(tcell.KeyF4, "")
+	editor := checkPage(fileEditorPage).(*view.EditorPage)
+	editor.SetRect(0, 0, 60, 8)
+	key(tcell.KeyRune, "新")
+	if !editor.Dirty() {
+		t.Fatal("typing did not mark the page modified")
+	}
+	key(tcell.KeyCtrlS, "")
+	key(tcell.KeyF2, "")
+	checkPage(fileEditorPage)
+	key(tcell.KeyF10, "")
+	checkPage(viewerDialogPage)
+	key(tcell.KeyEnter, "")
+	checkPage(fileEditorPage)
+	if !editor.Dirty() {
+		t.Fatal("Cancel lost buffered edits")
+	}
+	key(tcell.KeyEscape, "")
+	dialog := checkPage(viewerDialogPage).(*viewerDialog)
+	dialog.SetFocus(0)
+	ui.SetFocus(dialog)
+	key(tcell.KeyEnter, "")
+	checkPage(mainPage)
+	if ui.GetFocus() != pane || app.AlphaPanel.GetSelectedFileNode().AbsPath() != path {
+		t.Fatal("discard did not restore pane focus and selection")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != original {
+		t.Fatalf("source = %q, %v; want original bytes", got, err)
+	}
+
+	terminal := vt.NewMockTerm(vt.MockOptSize{X: 90, Y: 10})
+	screen, err := tcell.NewTerminfoScreenFromTty(terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(screen.Fini)
+	footer := app.BottomRow.GraphicElement()
+	footer.SetRect(0, 0, 90, 1)
+	footer.Draw(screen)
+	event := tcell.NewEventMouse(25, 0, tcell.ButtonNone, tcell.ModNone)
+	footer.MouseHandler()(tview.MouseLeftClick, event, ui.SetFocus)
+	checkPage(fileEditorPage)
+	key(tcell.KeyEscape, "")
+	checkPage(mainPage)
+
+	if err := os.Chmod(path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	key(tcell.KeyF4, "")
+	checkPage(viewerDialogPage)
+	key(tcell.KeyEscape, "")
+	checkPage(mainPage)
+	key(tcell.KeyF3, "")
+	checkPage(fileViewerPage)
+	key(tcell.KeyEscape, "")
+	checkPage(mainPage)
+
+	files := fstest.MapFS{"source": {Data: []byte(original)}}
+	if err := app.switchFilesystem(model.NewReadOnlyFilesystemSession(files), "/", "/"); err != nil {
+		t.Fatal(err)
+	}
+	pane.Select(2, 0)
+	key(tcell.KeyF4, "")
+	checkPage(viewerDialogPage)
 }
