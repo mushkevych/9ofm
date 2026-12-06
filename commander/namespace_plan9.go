@@ -6,9 +6,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
+	"github.com/mushkevych/9ofm/commander/model"
 )
 
 type namespaceProcess struct {
@@ -41,47 +43,83 @@ func listNamespaceProcesses(ctx context.Context) ([]namespaceProcess, error) {
 	return processes, nil
 }
 
+type namespaceExplorer struct {
+	app       *Application
+	header    *tview.Button
+	picker    *namespacePicker
+	active    *namespaceExport
+	local     [2]string
+	readError error
+}
+
 type namespacePicker struct {
-	app        *Application
+	explorer   *namespaceExplorer
 	list       *tview.List
 	processes  []namespaceProcess
 	details    *tview.TextView
+	service    *tview.InputField
+	status     *tview.TextView
 	previous   tview.Primitive
+	selected   *processIdentity
 	ctx        context.Context
 	close      context.CancelFunc
 	cancelRead context.CancelFunc
+	cancelLoad context.CancelFunc
+}
+
+type processIdentity struct {
+	pid  string
+	info os.FileInfo
+}
+
+func (p processIdentity) validate() error {
+	current, err := os.Stat("/proc/" + p.pid)
+	if err != nil {
+		return fmt.Errorf("verify PID %s: %w", p.pid, err)
+	}
+	if !os.SameFile(p.info, current) || p.info.Sys().(*syscall.Dir).Qid != current.Sys().(*syscall.Dir).Qid {
+		return fmt.Errorf("PID %s now belongs to a different process", p.pid)
+	}
+	return nil
 }
 
 func (app *Application) addNamespaceHeader() {
-	var picker *namespacePicker
+	explorer := &namespaceExplorer{app: app}
+	explorer.header = tview.NewButton("Namespace: current  [Ctrl+N]")
 	open := func() {
-		if picker == nil {
-			picker = app.openNamespacePicker()
+		if explorer.picker == nil {
+			explorer.picker = explorer.openPicker()
 		}
 	}
-	header := tview.NewButton("Namespace: current  [Ctrl+N]")
-	header.SetSelectedFunc(open)
-	app.flexLayout.AddItem(header, 1, 1, false)
-
+	explorer.header.SetSelectedFunc(open)
+	app.flexLayout.AddItem(explorer.header, 1, 1, false)
+	app.closeNamespace = func() {
+		if explorer.picker != nil {
+			explorer.picker.close()
+		}
+		if explorer.active != nil {
+			explorer.active.Close()
+		}
+	}
 	app.namespaceKey = func(event *tcell.EventKey) bool {
-		if picker != nil {
+		if picker := explorer.picker; picker != nil {
 			switch event.Key() {
 			case tcell.KeyEscape:
-				picker.close()
-				app.pages.RemovePage(namespacePage)
-				app.tviewApp.SetFocus(picker.previous)
-				picker = nil
+				explorer.closePicker()
+				return true
+			case tcell.KeyCtrlL:
+				picker.returnLocal()
 				return true
 			case tcell.KeyTab, tcell.KeyBacktab:
-				if picker.details.HasFocus() {
-					app.tviewApp.SetFocus(picker.list)
-				} else {
-					app.tviewApp.SetFocus(picker.details)
-				}
+				picker.moveFocus(event.Key() == tcell.KeyBacktab)
 				return true
 			case tcell.KeyEnter, tcell.KeyCtrlM, tcell.KeyCtrlJ:
-				if picker.list.HasFocus() {
+				switch {
+				case picker.list.HasFocus():
 					picker.inspectSelected(picker.list.GetCurrentItemIndex())
+					return true
+				case picker.service.HasFocus():
+					picker.attach()
 					return true
 				}
 			}
@@ -98,10 +136,33 @@ func (app *Application) addNamespaceHeader() {
 	}
 }
 
-func (app *Application) openNamespacePicker() *namespacePicker {
+func (e *namespaceExplorer) closePicker() {
+	picker := e.picker
+	picker.close()
+	e.picker = nil
+	e.app.pages.RemovePage(namespacePage)
+	e.app.tviewApp.SetFocus(picker.previous)
+}
+
+func (p *namespacePicker) moveFocus(back bool) {
+	fields := [...]tview.Primitive{p.list, p.details, p.service}
+	for i, field := range fields {
+		if field == p.explorer.app.tviewApp.GetFocus() {
+			step := 1
+			if back {
+				step = len(fields) - 1
+			}
+			p.explorer.app.tviewApp.SetFocus(fields[(i+step)%len(fields)])
+			return
+		}
+	}
+}
+
+func (e *namespaceExplorer) openPicker() *namespacePicker {
+	app := e.app
 	ctx, cancel := context.WithCancel(context.Background())
 	picker := &namespacePicker{
-		app: app, previous: app.tviewApp.GetFocus(), ctx: ctx, close: cancel,
+		explorer: e, previous: app.tviewApp.GetFocus(), ctx: ctx, close: cancel,
 		list: tview.NewList(), details: tview.NewTextView(),
 	}
 	picker.list.ShowSecondaryText(false)
@@ -114,8 +175,15 @@ func (app *Application) openNamespacePicker() *namespacePicker {
 	picker.details.SetScrollable(true)
 	picker.details.SetText("Loading processes…")
 
+	picker.service = tview.NewInputField()
+	picker.service.SetLabel("Read-only export: ")
+	picker.service.SetPlaceholder("/srv/name")
+	picker.status = tview.NewTextView()
+	if e.readError != nil {
+		picker.status.SetText(e.readError.Error())
+	}
 	keys := tview.NewTextView()
-	keys.SetText("Enter inspect   Tab switch focus   Esc close")
+	keys.SetText("Enter inspect/attach   Tab focus   Ctrl+L local   Esc close")
 	body := tview.NewFlex()
 	body.SetDirection(tview.FlexColumn)
 	body.AddItem(picker.list, 0, 1, true)
@@ -123,6 +191,8 @@ func (app *Application) openNamespacePicker() *namespacePicker {
 	page := tview.NewFlex()
 	page.SetDirection(tview.FlexRow)
 	page.AddItem(body, 0, 1, true)
+	page.AddItem(picker.service, 1, 0, false)
+	page.AddItem(picker.status, 1, 0, false)
 	page.AddItem(keys, 1, 0, false)
 	app.pages.AddPage(namespacePage, page, true, true)
 	app.tviewApp.SetFocus(picker.list)
@@ -148,35 +218,164 @@ func (app *Application) openNamespacePicker() *namespacePicker {
 	return picker
 }
 
-func (picker *namespacePicker) inspectSelected(index int) {
-	if index < 0 || index >= len(picker.processes) {
+func (p *namespacePicker) inspectSelected(index int) {
+	if index < 0 || index >= len(p.processes) {
 		return
 	}
-	pid := picker.processes[index].pid
-	if picker.cancelRead != nil {
-		picker.cancelRead()
+	pid := p.processes[index].pid
+	if p.cancelRead != nil {
+		p.cancelRead()
 	}
-	ctx, cancel := context.WithCancel(picker.ctx)
-	picker.cancelRead = cancel
-	picker.details.SetTitle("Namespace of PID " + pid)
-	picker.details.SetText("Reading namespace for PID " + pid + "…")
-	picker.details.ScrollToBeginning()
+	p.stopLoad()
+	p.selected = nil
+	ctx, cancel := context.WithCancel(p.ctx)
+	p.cancelRead = cancel
+	p.details.SetTitle("Namespace of PID " + pid)
+	p.details.SetText("Reading namespace for PID " + pid + "…")
+	p.details.ScrollToBeginning()
 	go func() {
-		data, err := os.ReadFile("/proc/" + pid + "/ns")
-		picker.update(ctx, func() {
+		process, data, err := inspectNamespaceProcess(pid)
+		p.update(ctx, func() {
 			if err != nil {
-				picker.details.SetText(fmt.Sprintf("Cannot read namespace for PID %s: %v", pid, err))
+				p.details.SetText(fmt.Sprintf("Cannot read namespace for PID %s: %v", pid, err))
 				return
 			}
-			picker.details.SetText("Browse unavailable.\n\n" + string(data))
-			picker.details.ScrollToBeginning()
+			p.selected = &process
+			p.details.SetText(string(data))
+			p.details.ScrollToBeginning()
+			p.status.SetText("Enter the read-only /srv export for PID " + pid + " to browse it.")
 		})
 	}()
 }
 
-func (picker *namespacePicker) update(ctx context.Context, apply func()) {
+func inspectNamespaceProcess(pid string) (processIdentity, []byte, error) {
+	process := processIdentity{pid: pid}
+	proc := "/proc/" + pid
+	info, err := os.Stat(proc)
+	if err != nil {
+		return process, nil, err
+	}
+	process.info = info
+	data, err := os.ReadFile(proc + "/ns")
+	if err == nil {
+		err = process.validate()
+	}
+	return process, data, err
+}
+
+func (p *namespacePicker) stopLoad() {
+	if p.cancelLoad != nil {
+		p.cancelLoad()
+	}
+}
+
+func (p *namespacePicker) attach() {
+	if p.selected == nil {
+		p.status.SetText("Inspect a process before attaching its export.")
+		return
+	}
+	service := strings.TrimSpace(p.service.GetText())
+	if !exportServicePath(service) {
+		p.status.SetText("Enter a read-only service path of the form /srv/name.")
+		return
+	}
+	p.stopLoad()
+	ctx, cancel := context.WithCancel(p.ctx)
+	p.cancelLoad = cancel
+	process := *p.selected
+	p.status.SetText("Opening " + service + "…")
+	go p.openExport(ctx, process, service)
+}
+
+func (p *namespacePicker) openExport(ctx context.Context, process processIdentity, service string) {
+	if err := process.validate(); err != nil {
+		p.showError(ctx, err)
+		return
+	}
+	export, err := startNamespaceExport(service)
+	if err != nil {
+		p.showError(ctx, err)
+		return
+	}
+	stop := context.AfterFunc(ctx, export.Close)
+	_, err = export.receive()
+	if err != nil {
+		stop()
+		export.Close()
+		p.showError(ctx, err)
+		return
+	}
+	filesystem := model.NewReadOnlyDirectorySession(export)
+	views, err := loadPaneViews(filesystem, "/", "/")
+	if err == nil {
+		err = process.validate()
+	}
+	if err != nil {
+		stop()
+		export.Close()
+		p.showError(ctx, err)
+		return
+	}
+	p.update(ctx, func() {
+		if !stop() {
+			return
+		}
+		e := p.explorer
+		old := e.active
+		if old == nil {
+			e.local = [2]string{e.app.AlphaPanel.GetPwd(), e.app.BetaPanel.GetPwd()}
+		}
+		e.active, e.readError = export, nil
+		header := "Namespace: PID " + process.pid + " (read-only)"
+		e.header.SetLabel(header + "  [Ctrl+N]")
+		export.onFailure = func(err error) {
+			e.readError = err
+			e.header.SetLabel(header + " — read error  [Ctrl+N]")
+		}
+		e.app.installFilesystem(filesystem, views)
+		e.closePicker()
+		if old != nil {
+			go old.Close()
+		}
+	})
+}
+
+func (p *namespacePicker) returnLocal() {
+	e := p.explorer
+	if e.active == nil {
+		p.status.SetText("The local namespace is already active.")
+		return
+	}
+	p.stopLoad()
+	ctx, cancel := context.WithCancel(p.ctx)
+	p.cancelLoad = cancel
+	paths := e.local
+	p.status.SetText("Returning to the local namespace…")
+	go func() {
+		local := model.NewLocalFilesystemSession()
+		views, err := loadPaneViews(local, paths[0], paths[1])
+		if err != nil {
+			p.showError(ctx, err)
+			return
+		}
+		p.update(ctx, func() {
+			old := e.active
+			e.active, e.readError = nil, nil
+			e.app.installFilesystem(local, views)
+			e.header.SetLabel("Namespace: current  [Ctrl+N]")
+			e.closePicker()
+			go old.Close()
+		})
+	}()
+}
+
+func (p *namespacePicker) showError(ctx context.Context, err error) {
+	p.update(ctx, func() { p.status.SetText(err.Error()) })
+}
+
+func (p *namespacePicker) update(ctx context.Context, apply func()) {
 	if ctx.Err() == nil {
-		picker.app.tviewApp.QueueUpdateDraw(func() {
+		p.explorer.app.tviewApp.QueueUpdateDraw(func() {
 			if ctx.Err() == nil {
 				apply()
 			}

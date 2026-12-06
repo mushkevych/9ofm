@@ -15,13 +15,14 @@ import (
 const namespacePage = "namespace"
 
 type Application struct {
-	tviewApp     *tview.Application
-	AlphaPanel   *controller.FilePanelController
-	BetaPanel    *controller.FilePanelController
-	BottomRow    *controller.FxxController
-	flexLayout   *tview.Flex
-	pages        *tview.Pages
-	namespaceKey func(*tcell.EventKey) bool
+	tviewApp       *tview.Application
+	AlphaPanel     *controller.FilePanelController
+	BetaPanel      *controller.FilePanelController
+	BottomRow      *controller.FxxController
+	flexLayout     *tview.Flex
+	pages          *tview.Pages
+	namespaceKey   func(*tcell.EventKey) bool
+	closeNamespace func()
 }
 
 func (app *Application) Renderers() []controller.Renderer {
@@ -69,23 +70,39 @@ func buildControllers(tviewApp *tview.Application, alphaRoot, betaRoot string) (
 }
 
 func (app *Application) switchFilesystem(filesystem model.FilesystemSession, alphaRoot, betaRoot string) error {
-	panels := [...]*controller.FilePanelController{app.AlphaPanel, app.BetaPanel}
-	paths := [...]string{alphaRoot, betaRoot}
-	var views [len(panels)]*view.FileTreeView
-	for i, path := range paths {
+	views, err := loadPaneViews(filesystem, alphaRoot, betaRoot)
+	if err != nil {
+		return err
+	}
+	app.installFilesystem(filesystem, views)
+	return nil
+}
+
+func loadPaneViews(filesystem model.FilesystemSession, alphaRoot, betaRoot string) ([2]*view.FileTreeView, error) {
+	var views [2]*view.FileTreeView
+	for i, path := range [...]string{alphaRoot, betaRoot} {
 		tree, err := filesystem.ReadFileTree(path)
 		if err != nil {
-			return fmt.Errorf("panel %c: %w", 'A'+i, err)
+			return views, fmt.Errorf("panel %c: %w", 'A'+i, err)
 		}
 		views[i], err = view.NewFileTreeView(tree)
 		if err != nil {
-			return fmt.Errorf("panel %c: %w", 'A'+i, err)
+			return views, fmt.Errorf("panel %c: %w", 'A'+i, err)
 		}
 	}
-	for i, panel := range panels {
+	return views, nil
+}
+
+func (app *Application) installFilesystem(filesystem model.FilesystemSession, views [2]*view.FileTreeView) {
+	for i, panel := range [...]*controller.FilePanelController{app.AlphaPanel, app.BetaPanel} {
 		panel.InstallFilesystem(filesystem, views[i])
 	}
-	return nil
+}
+
+func (app *Application) Close() {
+	if app.closeNamespace != nil {
+		app.closeNamespace()
+	}
 }
 
 func (app *Application) buildLayout() error {

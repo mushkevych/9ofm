@@ -76,6 +76,7 @@ func Run() error {
 	if err != nil {
 		return err
 	}
+	defer application.Close()
 	if err := application.Render(); err != nil {
 		return err
 	}
@@ -99,6 +100,9 @@ func start(events system.EventChannel) {
 }
 
 func main() {
+	if commander.RunNamespaceHelper(os.Args[1:]) {
+		return
+	}
 	flag.BoolVar(&flgVersion, "version", false, "Version of the 9ofm")
 	flag.StringVar(&alphaRoot, "a", "/", "Starting path for panel A")
 	flag.StringVar(&betaRoot, "b", "/", "Starting path for panel B")

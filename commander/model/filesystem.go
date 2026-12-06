@@ -13,17 +13,33 @@ import (
 
 // FilesystemSession resolves logical paths against one filesystem root.
 type FilesystemSession struct {
-	root  fs.FS
+	root  DirectoryReader
 	local bool
 }
 
 func NewLocalFilesystemSession() FilesystemSession {
-	return FilesystemSession{root: os.DirFS("/"), local: true}
+	return FilesystemSession{root: fsDirectoryReader{os.DirFS("/")}, local: true}
 }
 
 func NewReadOnlyFilesystemSession(root fs.FS) FilesystemSession {
+	return NewReadOnlyDirectorySession(fsDirectoryReader{root})
+}
+
+func NewReadOnlyDirectorySession(root DirectoryReader) FilesystemSession {
 	return FilesystemSession{root: root}
 }
+
+type DirectoryReader interface {
+	Stat(string) (fs.FileInfo, error)
+	Lstat(string) (fs.FileInfo, error)
+	ReadDir(string) ([]fs.DirEntry, error)
+}
+
+type fsDirectoryReader struct{ fs.FS }
+
+func (r fsDirectoryReader) Stat(name string) (fs.FileInfo, error)      { return fs.Stat(r.FS, name) }
+func (r fsDirectoryReader) Lstat(name string) (fs.FileInfo, error)     { return fs.Lstat(r.FS, name) }
+func (r fsDirectoryReader) ReadDir(name string) ([]fs.DirEntry, error) { return fs.ReadDir(r.FS, name) }
 
 func (s FilesystemSession) ReadOnly() bool {
 	return !s.local
@@ -47,7 +63,7 @@ func (s FilesystemSession) ReadFileTree(fqfp string) (*FileTreeModel, error) {
 	}
 	fqfp = path.Clean(fqfp)
 	stat := func(logicalPath string) (os.FileInfo, error) {
-		return fs.Stat(s.root, filesystemPath(logicalPath))
+		return s.root.Stat(filesystemPath(logicalPath))
 	}
 	root, err := stat(fqfp)
 	if err != nil {
@@ -88,8 +104,8 @@ type namespaceEntry struct {
 	info os.FileInfo
 }
 
-func readNamespaceDirectory(fsys fs.FS, dir string) ([]namespaceEntry, error) {
-	entries, err := fs.ReadDir(fsys, dir)
+func readNamespaceDirectory(fsys DirectoryReader, dir string) ([]namespaceEntry, error) {
+	entries, err := fsys.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +120,7 @@ func readNamespaceDirectory(fsys fs.FS, dir string) ([]namespaceEntry, error) {
 			for i < len(entries) && entries[i].Name() == name {
 				i++
 			}
-			info, err = fs.Lstat(fsys, path.Join(dir, name))
+			info, err = fsys.Lstat(path.Join(dir, name))
 		} else {
 			info, err = entry.Info()
 		}
@@ -171,7 +187,7 @@ func copyDirectory(source, destination string, sourceInfo os.FileInfo) error {
 		directories = append(directories, directory{to, info.Mode().Perm()})
 		parents = append(parents, info)
 
-		entries, err := readNamespaceDirectory(os.DirFS(from), ".")
+		entries, err := readNamespaceDirectory(fsDirectoryReader{os.DirFS(from)}, ".")
 		if err != nil {
 			return err
 		}
