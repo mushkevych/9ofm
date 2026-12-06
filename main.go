@@ -79,10 +79,6 @@ func Run() error {
 	var err error
 
 	tviewApp := tview.NewApplication()
-	if err != nil {
-		return err
-	}
-	defer tviewApp.Stop()
 
 	once.Do(func() {
 		application, err = commander.NewApplication(tviewApp)
@@ -96,6 +92,9 @@ func Run() error {
 			return
 		}
 	})
+	if err != nil {
+		return err
+	}
 
 	if err := tviewApp.Run(); err != nil {
 		log.Error("main loop error: ", err)

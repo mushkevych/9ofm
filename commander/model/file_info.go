@@ -1,4 +1,5 @@
-// +build plan9 linux
+//go:build plan9 || linux || darwin
+// +build plan9 linux darwin
 
 package model
 
@@ -25,6 +26,9 @@ type FileInfo struct {
 
 // NewFileInfo extracts the metadata from the info and file contents and generates a new FileInfo object.
 func NewFileInfo(fqfp string, info os.FileInfo, err error) FileInfo {
+	if info == nil {
+		return FileInfo{Fqfp: fqfp, Uid: "N/A", Gid: "N/A", Err: err}
+	}
 	UID, GID := GetXid(info)
 
 	var hash uint64 = 0
