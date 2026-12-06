@@ -54,7 +54,7 @@ func TestCopyPathFromUnion(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := syscall.Unmount(front, base); err != nil {
+		if err := syscall.Unmount("", base); err != nil {
 			t.Error(err)
 		}
 	})

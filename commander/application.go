@@ -11,13 +11,16 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+const namespacePage = "namespace"
+
 type Application struct {
-	tviewApp   *tview.Application
-	AlphaPanel *controller.FilePanelController
-	BetaPanel  *controller.FilePanelController
-	BottomRow  *controller.FxxController
-	flexLayout *tview.Flex
-	pages      *tview.Pages
+	tviewApp     *tview.Application
+	AlphaPanel   *controller.FilePanelController
+	BetaPanel    *controller.FilePanelController
+	BottomRow    *controller.FxxController
+	flexLayout   *tview.Flex
+	pages        *tview.Pages
+	namespaceKey func(*tcell.EventKey) bool
 }
 
 func (app *Application) Renderers() []controller.Renderer {
@@ -81,11 +84,7 @@ func buildControllers(tviewApp *tview.Application, alphaRoot, betaRoot string) (
 func (app *Application) buildLayout() error {
 	app.flexLayout.SetDirection(tview.FlexRow)
 
-	// header
-	header := tview.NewBox()
-	header.SetBorder(true)
-	header.SetTitle("Header")
-	app.flexLayout.AddItem(header, 1, 1, false)
+	app.addNamespaceHeader()
 
 	// panels
 	panels := tview.NewFlex()
@@ -121,6 +120,12 @@ func (app *Application) Render() error {
 
 func (app *Application) registerGlobalKeymaps() error {
 	app.tviewApp.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		if app.namespaceKey != nil && app.namespaceKey(event) {
+			return nil
+		}
+		if name, _ := app.pages.GetFrontPage(); name == namespacePage {
+			return event
+		}
 		var err error
 		switch event.Key() {
 		case tcell.KeyTab:

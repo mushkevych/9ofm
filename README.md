@@ -36,3 +36,12 @@ wget https://github.com/mushkevych/9ofm/releases/download/
 ```rc
 vt -xbr 9ofm
 ```
+
+or
+```rc
+vt -xbr rc -c 'TCELL_COLS=$COLS TCELL_LINES=$LINES exec 9ofm'
+```
+
+On 9front, press `Ctrl+N` to open the process namespace inspector. Press
+`Enter` to inspect a process, `Tab` to switch focus, and `Esc` to return.
+See [Drawterm setup](DRAWTERM_SETUP.md) for the macOS connection.
