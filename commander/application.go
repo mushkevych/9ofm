@@ -1,10 +1,12 @@
 package commander
 
 import (
+	"fmt"
+
+	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/controller"
 	"github.com/mushkevych/9ofm/commander/model"
-	tview "codeberg.org/tslocum/cview"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -26,8 +28,8 @@ func (app *Application) Renderers() []controller.Renderer {
 	}
 }
 
-func NewApplication(tviewApp *tview.Application) (*Application, error) {
-	application, err := buildControllers(tviewApp)
+func NewApplication(tviewApp *tview.Application, alphaRoot, betaRoot string) (*Application, error) {
+	application, err := buildControllers(tviewApp, alphaRoot, betaRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -44,19 +46,19 @@ func NewApplication(tviewApp *tview.Application) (*Application, error) {
 	return application, nil
 }
 
-func buildControllers(tviewApp *tview.Application) (*Application, error) {
-	alphaFileTree, err := model.ReadFileTree("/")
+func buildControllers(tviewApp *tview.Application, alphaRoot, betaRoot string) (*Application, error) {
+	alphaFileTree, err := model.ReadFileTree(alphaRoot)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("panel A: %w", err)
 	}
 	AlphaPanel, err := controller.NewFilePanelController(tviewApp, "alphaFilePanel", alphaFileTree)
 	if err != nil {
 		return nil, err
 	}
 
-	betaFileTree, err := model.ReadFileTree("/")
+	betaFileTree, err := model.ReadFileTree(betaRoot)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("panel B: %w", err)
 	}
 	BetaPanel, err := controller.NewFilePanelController(tviewApp, "betaFilePanel", betaFileTree)
 	if err != nil {

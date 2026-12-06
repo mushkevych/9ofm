@@ -23,27 +23,22 @@ package main
 import (
 	"flag"
 	"fmt"
-	"github.com/mushkevych/9ofm/commander"
-	"github.com/mushkevych/9ofm/commander/system"
-	tview "codeberg.org/tslocum/cview"
-
 	"io/ioutil"
 	"os"
-	"sync"
 
+	tview "codeberg.org/tslocum/cview"
+	"github.com/mushkevych/9ofm/commander"
+	"github.com/mushkevych/9ofm/commander/system"
 	log "github.com/sirupsen/logrus"
 )
 
 var (
 	flgVersion bool
-	alphaRoot  string
-	betaRoot   string
+	alphaRoot  = "/"
+	betaRoot   = "/"
 
 	sha1ver   string // sha1 revision used to build the program
 	buildTime string // when the executable was built
-
-	once        sync.Once
-	application *commander.Application
 )
 
 func initLogging() {
@@ -76,23 +71,12 @@ func initLogging() {
 
 // Run is the UI entrypoint.
 func Run() error {
-	var err error
-
 	tviewApp := tview.NewApplication()
-
-	once.Do(func() {
-		application, err = commander.NewApplication(tviewApp)
-		if err != nil {
-			return
-		}
-
-		// perform the first update and render now that all resources have been loaded
-		err = application.Render()
-		if err != nil {
-			return
-		}
-	})
+	application, err := commander.NewApplication(tviewApp, alphaRoot, betaRoot)
 	if err != nil {
+		return err
+	}
+	if err := application.Render(); err != nil {
 		return err
 	}
 
@@ -123,6 +107,22 @@ func main() {
 	if flgVersion {
 		fmt.Printf("Build on %s from sha1 %s\n", buildTime, sha1ver)
 		os.Exit(0)
+	}
+	if flag.NArg() > 1 {
+		fmt.Fprintln(os.Stderr, "usage: 9ofm [-a path] [-b path] [starting_path]")
+		os.Exit(2)
+	}
+	if flag.NArg() == 1 {
+		left, right := flag.Arg(0), flag.Arg(0)
+		flag.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "a":
+				left = alphaRoot
+			case "b":
+				right = betaRoot
+			}
+		})
+		alphaRoot, betaRoot = left, right
 	}
 	initLogging()
 

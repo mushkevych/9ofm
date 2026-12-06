@@ -1,11 +1,11 @@
 package controller
 
 import (
+	tview "codeberg.org/tslocum/cview"
 	"errors"
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
-	tview "codeberg.org/tslocum/cview"
 
 	log "github.com/sirupsen/logrus"
 	"regexp"
@@ -211,8 +211,12 @@ func (c *FilePanelController) Render() error {
 func (c *FilePanelController) GetSelectedFileNode() *model.FileNode {
 	table := c.graphicElement.(*tview.Table)
 	row, column := table.GetSelection()
+	if row < 1 || column < 0 {
+		return nil
+	}
 	fileNode := table.GetCell(row, column).Reference
-	return fileNode.(*model.FileNode)
+	node, _ := fileNode.(*model.FileNode)
+	return node
 }
 
 // IsVisible indicates if the file tree controller is currently initialized

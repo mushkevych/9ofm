@@ -1,13 +1,13 @@
 package controller
 
 import (
+	tview "codeberg.org/tslocum/cview"
+	"fmt"
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/system"
 	"github.com/mushkevych/9ofm/commander/view"
 	log "github.com/sirupsen/logrus"
-	tview "codeberg.org/tslocum/cview"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +48,11 @@ func NewFxxController(tviewApp *tview.Application, pages *tview.Pages) (controll
 	buttonF2 := buttonFactory("F2: RENAME", nil)
 	buttonF3 := buttonFactory("F3: VIEW", nil)
 	buttonF4 := buttonFactory("F4: EDIT", nil)
-	buttonF5 := buttonFactory("F5: COPY", func() { _ = controller.F5 })
+	buttonF5 := buttonFactory("F5: COPY", func() {
+		if err := controller.F5(); err != nil {
+			system.MessageBus.Error(err.Error())
+		}
+	})
 	buttonF6 := buttonFactory("F6: MOVE", func() { _ = controller.F6 })
 	buttonF7 := buttonFactory("F7: MKDIR", func() { _ = controller.F7 })
 	buttonF8 := buttonFactory("F8: RM", func() { _ = controller.F8 })
@@ -86,7 +90,7 @@ func NewFxxController(tviewApp *tview.Application, pages *tview.Pages) (controll
 		}
 
 		if err != nil {
-			log.WithError(err)
+			system.MessageBus.Error(err.Error())
 		}
 		return event
 	})
@@ -160,25 +164,6 @@ func (c *FxxController) refreshFilePanel(fpc *FilePanelController) error {
 	return fpc.Render()
 }
 
-func copy(source, destination string) error {
-	var err = filepath.Walk(source, func(path string, info os.FileInfo, err error) error {
-		var relPath string = strings.Replace(path, source, "", 1)
-		if relPath == "" {
-			return nil
-		}
-		if info.IsDir() {
-			return os.Mkdir(filepath.Join(destination, relPath), 0755)
-		} else {
-			var data, err1 = ioutil.ReadFile(filepath.Join(source, relPath))
-			if err1 != nil {
-				return err1
-			}
-			return ioutil.WriteFile(filepath.Join(destination, relPath), data, 0777)
-		}
-	})
-	return err
-}
-
 // ignoreInput is used as a validator function
 func ignoreInput(text string, ch rune) bool {
 	return false
@@ -234,38 +219,33 @@ func (c *FxxController) F5() error {
 		return nil
 	}
 
+	sourceFileNode := c.sourceFilePanel.GetSelectedFileNode()
+	if sourceFileNode == nil {
+		return fmt.Errorf("select a file or directory to copy")
+	}
+	if sourceFileNode.AbsPath() == c.sourceFilePanel.ftv.ModelTree.GetPwd() {
+		return fmt.Errorf("select a file or directory other than the parent entry")
+	}
+
 	formId := "formCopy"
 	label := "Copy :"
 
 	modalForm := tview.NewModal()
 	modalForm.SetBorder(true)
-	modalForm.SetTitle("Copy: " + c.sourceFilePanel.GetSelectedFileNode().Name)
+	modalForm.SetTitle("Copy: " + sourceFileNode.Name)
 	modalForm.SetTitleAlign(tview.AlignCenter)
 
-	defaultTargetFolder := c.targetFilePanel.ftv.ModelTree.GetPwd()
-	if !strings.HasSuffix(defaultTargetFolder, "/"){
-		defaultTargetFolder += string(os.PathSeparator)
-	}
-	modalForm.GetForm().AddInputField(label, defaultTargetFolder, 20, ignoreInput, nil)
+	targetPanel := c.targetFilePanel
+	targetFile := filepath.Join(targetPanel.ftv.ModelTree.GetPwd(), sourceFileNode.Name)
+	modalForm.GetForm().AddInputField(label, targetFile, 20, ignoreInput, nil)
 
 	modalForm.AddButtons([]string{"OK", "Cancel"})
 	modalForm.SetDoneFunc(func(buttonIndex int, buttonLabel string) {
 		switch buttonLabel {
 		case "OK":
-			sourceFileNode := c.sourceFilePanel.GetSelectedFileNode()
-			targetFolder := c.targetFilePanel.ftv.ModelTree.GetPwd()
-			if !strings.HasSuffix(targetFolder, "/") {
-				targetFolder += string(os.PathSeparator)
-			}
-
-			targetFileFqfp := targetFolder + string(os.PathSeparator) + sourceFileNode.Name
-			err := copy(sourceFileNode.AbsPath(), targetFileFqfp)
-			if err != nil {
+			if err := model.CopyPath(sourceFileNode.AbsPath(), targetFile); err != nil {
 				system.MessageBus.Error(err.Error())
-			}
-
-			err = c.refreshFilePanel(c.sourceFilePanel)
-			if err != nil {
+			} else if err := c.refreshFilePanel(targetPanel); err != nil {
 				system.MessageBus.Error(err.Error())
 			}
 

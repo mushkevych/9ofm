@@ -6,8 +6,14 @@
 
 To start up
 ```bash
-9ofm [starting_path]
+9ofm [-a path] [-b path] [starting_path]
 ```
+
+Both panes start at `/` by default. A positional path sets both panes, and
+`-a` and `-b` override the left and right panes respectively.
+
+On 9front, use paths visible under `/` in your current namespace. To browse a
+device tree by its `#` name, bind it to a directory first and open that directory.
 
 ## Installation
 
@@ -23,4 +29,10 @@ go build -o bin/darwin/arm64/9ofm .
 **Ubuntu/Debian**
 ```bash
 wget https://github.com/mushkevych/9ofm/releases/download/
+```
+
+
+**9Front**
+```rc
+vt -xbr 9ofm
 ```
