@@ -28,13 +28,13 @@ keep their hidden actions available by keyboard.
 Both modes use the editor's embedded micro syntax grammars for Go, C,
 Python (`.py`), JSON, YAML, TOML, Markdown, and INI. Other files,
 including Plan 9 rc scripts, display as plain text. Syntax coloring
-works offline.
+works offline. See [third-party notices](THIRD_PARTY_NOTICES.md) for the
+editor and grammar licenses.
 
 The viewer reads up to 4 MiB by default. Set `9OFM_VIEW_MAX_BYTES` to a positive
 integer to change the limit. It rejects directories, non-regular files, and
-text containing NUL bytes or bare carriage returns. The editor displays CRLF
-as a line break and the
-viewer leaves the source bytes intact.
+text containing NUL bytes or bare carriage returns. The viewer displays CRLF
+as a line break and leaves the source bytes intact.
 
 The viewer rejects known device, control, and stream paths, including
 `/dev`, `/proc`, and, on Plan 9, `/net`, `/net.alt`, `/srv`, `/env`, and `/fd`.
@@ -45,7 +45,7 @@ at an ordinary path. Those local reads are synchronous and have no timeout.
 Press `F4` or click **EDIT** to edit the selected file in memory. Use
 `Ctrl+Z` and `Ctrl+Y` for undo and redo, `Ctrl+V` to paste from the system
 clipboard, and `F4` inside the editor for literal replace-all. Bracketed
-terminal paste requires a paste-event route in cview. The editor
+terminal paste is currently unsupported. The editor
 marks modified buffers with **[MOD]**. On supported filesystems, press `F2`
 or `Ctrl+S`, or click **SAVE**. Exiting a modified buffer offers **Save**,
 **Discard**, and **Cancel**.
@@ -94,11 +94,13 @@ wget https://github.com/mushkevych/9ofm/releases/download/
 vt -xbr 9ofm
 ```
 
-or
-```rc
-vt -xbr rc -c 'TCELL_COLS=$COLS TCELL_LINES=$LINES exec 9ofm'
-```
+9ofm follows the window dimensions exported by `vt`. Set `TCELL_COLS` or
+`TCELL_LINES` only to keep that dimension fixed. Use keyboard shortcuts
+for viewer and editor actions in native `vt`, which handles the mouse
+locally.
 
 On 9front, press `Ctrl+N` to open the process namespace inspector. Press
 `Enter` to inspect a process, `Tab` to switch focus, and `Esc` to return.
 See [Drawterm setup](DRAWTERM_SETUP.md) for the macOS connection.
+See [viewer and editor validation](VIEWER_EDITOR_VALIDATION.md) for tested
+terminal capabilities and outstanding runtime checks.

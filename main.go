@@ -80,6 +80,9 @@ func Run() error {
 	if err := application.Render(); err != nil {
 		return err
 	}
+	if err := configureTerminal(tviewApp); err != nil {
+		return err
+	}
 
 	if err := tviewApp.Run(); err != nil {
 		log.Error("main loop error: ", err)

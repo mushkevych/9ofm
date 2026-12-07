@@ -1,12 +1,15 @@
 package view
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
 	"github.com/gdamore/tcell/v3/vt"
+	"github.com/mushkevych/9ofm/commander/model"
 )
 
 func TestEditorPageViewportAndFooter(t *testing.T) {
@@ -219,4 +222,47 @@ func TestFileSyntaxAndGoToLine(t *testing.T) {
 	if page.Dirty() || string(page.EditedBytes()) != original {
 		t.Fatal("highlighting or navigation modified the buffer")
 	}
+}
+
+func BenchmarkViewerNearLimit(b *testing.B) {
+	const name = "sample.go"
+	const line = "var sample = 42 // fixture for the viewer performance check\n"
+	text := strings.Repeat(line, int(model.DefaultViewerLimit)/len(line))
+	dir := b.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	root := os.DirFS(dir)
+	b.Run("OpenAndDraw", func(b *testing.B) {
+		terminal := vt.NewMockTerm(vt.MockOptSize{X: 80, Y: 24})
+		screen, err := tcell.NewTerminfoScreenFromTty(terminal, tcell.OptColors(16))
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := screen.Init(); err != nil {
+			b.Fatal(err)
+		}
+		b.Cleanup(screen.Fini)
+		b.SetBytes(int64(len(text)))
+		b.ReportAllocs()
+		for b.Loop() {
+			data, err := model.ReadViewerFile(root, name, model.DefaultViewerLimit)
+			if err != nil {
+				b.Fatal(err)
+			}
+			page := NewFileViewer(name, string(data), func(string, func(string)) {}, func() {})
+			page.SetRect(0, 0, 80, 24)
+			page.Draw(screen)
+		}
+	})
+	b.Run("SearchMissing", func(b *testing.B) {
+		viewport := newEditorViewport(name, text)
+		b.SetBytes(int64(len(text)))
+		b.ReportAllocs()
+		for b.Loop() {
+			if found, err := viewport.find("unmatchedMarker", true); found || err != nil {
+				b.Fatalf("search for missing marker returned %t, %v", found, err)
+			}
+		}
+	})
 }
