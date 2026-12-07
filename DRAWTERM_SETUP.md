@@ -171,7 +171,6 @@ Enter the configured password when prompted. The application bundle does not nee
 In the Drawterm session, inspect the exported macOS filesystem:
 
 ```rc
-rc
 ls /mnt/term
 ls /mnt/term/Users
 ```

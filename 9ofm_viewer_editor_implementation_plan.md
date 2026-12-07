@@ -91,6 +91,8 @@ Prefer the editor's native buffer and change notifications rather than maintaini
 
 ### Increment 0 — Audit and compatibility spike
 
+- [x] Compatibility audit and Plan 9 AMD64 cross-build (`7aa2a9d`).
+
 **Scope:** research and compile-only prototype; no user-facing functionality.
 
 1. Inspect `go.mod`, current F-key controller, page/focus management, selection model, filesystem abstractions, logging and test conventions.
@@ -111,6 +113,8 @@ GOOS=plan9 GOARCH=amd64 go build ./...
 
 ### Increment 1 — Shared page, adapter and navigation
 
+- [x] Shared preview page, viewport, and focus restoration (`c0c9135`).
+
 **Scope:** open a page containing a static in-memory buffer; no file editing yet.
 
 - Implement the minimal cview adapter and full-screen page with header, viewport and functional EXIT footer action.
@@ -122,6 +126,8 @@ GOOS=plan9 GOARCH=amd64 go build ./...
 **Acceptance:** a static buffer opens/closes repeatedly without terminal corruption, duplicate event loops, lost focus, or leaked goroutines. Keyboard exit and mouse exit (where supported) are equivalent. Resize does not overwrite the footer. Add focused adapter/layout tests where the installed tcell version provides a simulation screen.
 
 ### Increment 2 — F3 read-only file viewer
+
+- [x] Read-only file viewing, bounded reads, and literal search (`e115fb5`).
 
 **Scope:** deliver useful F3 viewing with SEARCH and EXIT.
 
@@ -136,6 +142,8 @@ GOOS=plan9 GOARCH=amd64 go build ./...
 
 ### Increment 3 — F4 editing and dirty-state management
 
+- [x] In-memory editing, dirty-state tracking, and discard confirmation (`1c98351`).
+
 **Scope:** editable in-memory session, with saving deferred until increment 4.
 
 - Connect F4 keyboard and button dispatch to the same page in edit mode. Reject unsupported or special files. Use existing permission checks where meaningful; surface actual filesystem errors on attempted writes later.
@@ -147,6 +155,8 @@ GOOS=plan9 GOARCH=amd64 go build ./...
 **Acceptance:** edits remain in memory; original files are unchanged. Dirty status updates, Cancel retains edits, Discard restores the commander, and read-only F3 remains protected. Test multibyte characters, empty buffers, and undo/redo.
 
 ### Increment 4 — Save and conflict protection
+
+- [x] Safe saves and conflict protection on supported filesystems (`f527513`). Plan 9 and mounted 9P safely refuse replacement.
 
 **Scope:** complete F4 with working SAVE and safe exit behavior.
 
@@ -162,6 +172,8 @@ GOOS=plan9 GOARCH=amd64 go build ./...
 
 ### Increment 5 — Syntax coloring and navigation polish
 
+- [x] Embedded syntax highlighting, line numbers, and go-to-line (`3315f4e`). Plan 9 rc uses plain text.
+
 **Scope:** grammar and theme integration for both modes.
 
 - Use the editor's bundled or documented grammar/runtime resources; verify asset licensing and whether they are embedded or require installation. Prefer self-contained binaries without runtime downloads.
@@ -173,6 +185,8 @@ GOOS=plan9 GOARCH=amd64 go build ./...
 **Acceptance:** representative files display appropriate highlighting in both modes, unknown extensions fall back gracefully, and highlighting does not change buffer bytes. The application works without network access or external syntax downloads. Navigation works at normal and narrow sizes.
 
 ### Increment 6 — 9front validation and release readiness
+
+- [x] Native 9front validation, `vt` fixes, performance measurements, and release documentation (`689f654`). See [validation results](VIEWER_EDITOR_VALIDATION.md) for the test environment and terminal limits.
 
 **Scope:** real-system tests, performance checks and documentation.
 
@@ -186,17 +200,20 @@ GOOS=plan9 GOARCH=amd64 go build ./...
 
 ## 6. Regression checklist
 
-- [ ] Existing commander F2/F5–F10 behavior remains unchanged outside the viewer/editor page.
-- [ ] F3/F4 dispatch through both keyboard and clickable footer buttons.
-- [ ] Viewer cannot mutate the buffer or write files, including through paste and library shortcuts.
-- [ ] Viewer/editor footer stays visible during scrolling, resizing and focus changes.
-- [ ] SEARCH, SAVE (editor only), and EXIT are discoverable and functional.
-- [ ] Closing restores active panel, selection and focus.
-- [ ] Unsaved changes cannot be discarded without an explicit choice.
-- [ ] Failed saves preserve the original where the save policy guarantees it, and always retain the user's in-memory edits.
-- [ ] No silent newline, encoding or binary-data conversions.
-- [ ] Unknown syntax and limited terminal colors degrade gracefully.
-- [ ] Plan 9 cross-build and real 9front smoke tests are distinguished and documented.
+- [x] Existing commander F2/F5–F10 behavior remains unchanged outside the viewer/editor page.
+- [x] F3/F4 dispatch through both keyboard and clickable footer buttons in terminals that forward mouse events.
+- [x] Viewer cannot mutate the buffer or write files, including through paste and library shortcuts.
+- [x] Viewer/editor footer stays visible during scrolling, resizing and focus changes.
+- [x] SEARCH and EXIT are functional. SAVE is available in the editor on supported filesystems.
+- [x] Closing restores active panel, selection and focus.
+- [x] Unsaved changes cannot be discarded without an explicit choice.
+- [x] Failed saves preserve the original where the save policy guarantees it, and always retain the user's in-memory edits.
+- [x] No silent newline, encoding or binary-data conversions.
+- [x] Unknown syntax and limited terminal colors degrade gracefully.
+- [x] Plan 9 cross-build and real 9front smoke tests are distinguished and documented.
+
+- [ ] Full-width CJK characters preserve column alignment in native `vt`.
+- [ ] Repeat interactive validation in the original UTM guest when Drawterm responds. Native rio checks passed on the isolated copy.
 
 ## 7. Agent execution protocol
 
