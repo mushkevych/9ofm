@@ -103,8 +103,13 @@ vt -xbr 9ofm
 for viewer and editor actions in native `vt`, which handles the mouse
 locally.
 
-On 9front, press `Ctrl+N` to open the process namespace inspector. Press
+On 9front, press `Ctrl+N` to open the Context Viewer. Press `F3` or
 `Enter` to inspect a process, `Tab` to switch focus, and `Esc` to return.
+Build the companion with `go build -o 9ofm-export ./cmd/9ofm-export` and
+run `./9ofm-export name /path/to/tree` from the namespace you want to share.
+Use `F4` to open the attachment prompt and confirm the printed endpoint.
+See [publishing and browsing an export](namespace_explorer.md#publish-and-browse-an-export)
+for startup and cleanup details.
 See [Drawterm setup](DRAWTERM_SETUP.md) for the macOS connection.
 See [viewer and editor validation](VIEWER_EDITOR_VALIDATION.md) for tested
 terminal capabilities and outstanding runtime checks.

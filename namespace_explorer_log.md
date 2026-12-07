@@ -44,3 +44,12 @@ Ctrl+G enables similarity grouping for the current process snapshot. The groups 
 - macOS ARM64 application build and `go test ./...` passed. Fixtures cover added, removed, reordered, and changed operations, union flags, unknown records, and CWD-only changes.
 - The Plan 9 AMD64 application and commander test binaries cross-compiled. The full commander suite passed on native 9front AMD64 in QEMU, including grouping, independent PID selection, raw comparison, and attachment isolation.
 - In a native serial smoke test, F6 compared PID 1 with 9ofm, Ctrl+T showed the raw comparison, and Ctrl+G grouped and ungrouped all 37 process rows. Escape returned to the local panes. Graphical Rio, Drawterm, and `vt` input were unverified.
+
+## Increment 10a · December 6, 2026
+
+The Plan 9-only `9ofm-export` command publishes an explicit subtree with native `exportfs -R`. Exporting the namespace root requires `-allow-root`. The helper reserves a mode-0600 `/srv` entry exclusively and holds its remove-on-close descriptor for the lifetime of the foreground publisher. An interrupt stops the exporter and removes the service. The printed endpoint can be entered in the existing Context Viewer.
+
+- macOS ARM64 `go test ./...` passed. The Plan 9 AMD64 helper, helper tests, and native export probe cross-compiled.
+- The 9front AMD64 native helper suite verified two independent mounts, write-open and create refusal, root opt-in, permission denial, name collisions, and cleanup. The existing `TestReadOnlyNamespaceExport` probe also passed.
+- A native serial smoke test manually attached to both published endpoints and showed their distinct markers in both panes. After returning to the local panes, a separate shutdown check sent an interrupt with a client still mounted. The helper exited cleanly, its endpoint disappeared, and the client could no longer read its export.
+- In the existing 9ofm binary, Ctrl+L issued while the process list was still loading had to be retried once loading finished. F10 Quit deadlocked in the serial harness. Both observations concern the existing application. Graphical Rio, Drawterm, and `vt` were unverified for this increment.
