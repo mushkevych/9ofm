@@ -34,3 +34,13 @@ The parser keeps the raw description and physical records, decodes Plan 9 single
 - The Plan 9 AMD64 application and commander test binaries cross-compiled, and the full commander suite passed on native 9front AMD64 in QEMU.
 - In a native serial smoke test, F3 displayed PID 1's recorded topology, Ctrl+T exposed the original records, F5 retained Raw, and Escape returned to the local panes. Automated modal coverage also verified the clickable toggle and restoration of the topology scroll position.
 - Graphical Rio, Drawterm, and `vt` input were unverified for this increment.
+
+## Increment 9 · December 6, 2026
+
+F6 compares 9ofm’s process namespace with the selected process. The structured comparison shows working-directory changes separately and marks additions, removals, changes, and relative reordering in the recorded operations. Matching pairs identical operations first, then pairs unmatched records of the same kind and destination in recorded order. Unknown and malformed records are compared as literal text. Ctrl+T exposes both labeled raw descriptions.
+
+Ctrl+G enables similarity grouping for the current process snapshot. The groups require equality of ordered canonical operations, preserve unknown text literally, and exclude the working directory. Every PID retains a selectable row. Unreadable descriptions stay ungrouped, and the viewer treats the result as description similarity with shared namespace identity unverified.
+
+- macOS ARM64 application build and `go test ./...` passed. Fixtures cover added, removed, reordered, and changed operations, union flags, unknown records, and CWD-only changes.
+- The Plan 9 AMD64 application and commander test binaries cross-compiled. The full commander suite passed on native 9front AMD64 in QEMU, including grouping, independent PID selection, raw comparison, and attachment isolation.
+- In a native serial smoke test, F6 compared PID 1 with 9ofm, Ctrl+T showed the raw comparison, and Ctrl+G grouped and ungrouped all 37 process rows. Escape returned to the local panes. Graphical Rio, Drawterm, and `vt` input were unverified.

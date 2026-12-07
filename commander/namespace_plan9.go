@@ -1,6 +1,7 @@
 package commander
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -40,6 +41,12 @@ type namespacePicker struct {
 	detail       processIdentity
 	details      *tview.TextView
 	viewToggle   *tview.Button
+	groupToggle  *tview.Button
+	grouping     bool
+	groupScan    bool
+	groups       map[processIdentity]int
+	cancelGroups context.CancelFunc
+	comparing    bool
 	detailView   int
 	detailText   [namespaceViewCount]string
 	detailScroll [namespaceViewCount][2]int
@@ -105,7 +112,7 @@ func (p *namespacePicker) moveFocus(back bool) {
 	for _, button := range p.actions {
 		fields = append(fields, button)
 	}
-	fields = append(fields, p.viewToggle)
+	fields = append(fields, p.viewToggle, p.groupToggle)
 	for i, field := range fields {
 		if field == p.explorer.app.tviewApp.GetFocus() {
 			step := 1
@@ -132,7 +139,7 @@ func (p *namespacePicker) handleKey(key tcell.Key) bool {
 		}
 	case tcell.KeyCtrlC, tcell.KeyCtrlN:
 		return true
-	case tcell.KeyF2, tcell.KeyF3, tcell.KeyF4, tcell.KeyF5, tcell.KeyF6, tcell.KeyF7, tcell.KeyCtrlL, tcell.KeyCtrlT, tcell.KeyEscape:
+	case tcell.KeyF2, tcell.KeyF3, tcell.KeyF4, tcell.KeyF5, tcell.KeyF6, tcell.KeyF7, tcell.KeyCtrlL, tcell.KeyCtrlT, tcell.KeyCtrlG, tcell.KeyEscape:
 		p.runAction(key)
 	default:
 		return false
@@ -146,11 +153,15 @@ func (p *namespacePicker) runAction(key tcell.Key) {
 		p.dismissAttach()
 		p.explorer.app.tviewApp.SetFocus(p.filter)
 	case tcell.KeyF3:
-		p.inspectSelected(false)
+		p.inspectSelected(false, false)
 	case tcell.KeyF5:
 		p.refresh(true)
+	case tcell.KeyF6:
+		p.inspectSelected(false, true)
 	case tcell.KeyF4:
 		p.attachAction()
+	case tcell.KeyCtrlG:
+		p.toggleGroups()
 	case tcell.KeyCtrlT:
 		p.toggleDetailView()
 	case tcell.KeyCtrlL:
@@ -163,7 +174,7 @@ func (p *namespacePicker) runAction(key tcell.Key) {
 			return
 		}
 		p.explorer.closePicker()
-	case tcell.KeyF6, tcell.KeyF7:
+	case tcell.KeyF7:
 		p.status.SetText("This action is unavailable in this version.")
 	}
 }
@@ -225,9 +236,18 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 		{{tcell.KeyF3, "F3 View"}, {tcell.KeyF4, "F4 Attach"}},
 		{{tcell.KeyCtrlL, "Ctrl+L Local"}, {tcell.KeyEscape, "Esc Exit"}},
 		{{tcell.KeyF2, "F2 Filter"}, {tcell.KeyF5, "F5 Refresh"}},
+		{{tcell.KeyF6, "F6 Compare"}, {0, "F7 Disabled"}},
 	} {
 		footer := tview.NewFlex()
 		for _, action := range row {
+			if action.key == 0 {
+				label := tview.NewTextView()
+				label.SetText(action.label)
+				label.SetTextAlign(tview.AlignCenter)
+				label.SetMouseCapture(ignoreNamespaceMouse)
+				footer.AddItem(label, 0, 1, false)
+				continue
+			}
 			button := tview.NewButton(action.label)
 			button.SetSelectedFunc(func() { picker.runAction(action.key) })
 			picker.actions = append(picker.actions, button)
@@ -235,22 +255,26 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 		}
 		page.AddItem(footer, 1, 0, false)
 	}
-	picker.viewToggle = tview.NewButton("Ctrl+T Raw / Topology")
+	picker.viewToggle = tview.NewButton("Ctrl+T Raw")
 	picker.viewToggle.SetSelectedFunc(func() { picker.runAction(tcell.KeyCtrlT) })
-	page.AddItem(picker.viewToggle, 1, 0, false)
-	unavailable := tview.NewTextView()
-	unavailable.SetText("Unavailable in this version\nF6 Compare · F7 Reconstruct")
-	for _, label := range []*tview.TextView{picker.status, picker.count, unavailable} {
+	picker.groupToggle = tview.NewButton("Ctrl+G Group")
+	picker.groupToggle.SetSelectedFunc(func() { picker.runAction(tcell.KeyCtrlG) })
+	views := tview.NewFlex()
+	views.AddItem(picker.viewToggle, 0, 1, false)
+	views.AddItem(picker.groupToggle, 0, 1, false)
+	page.AddItem(views, 1, 0, false)
+	for _, label := range []*tview.TextView{picker.status, picker.count} {
 		label.SetScrollable(false)
-		label.SetMouseCapture(func(action tview.MouseAction, _ *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
-			return action, nil
-		})
+		label.SetMouseCapture(ignoreNamespaceMouse)
 	}
-	page.AddItem(unavailable, 2, 0, false)
 	app.pages.HidePage(mainPage)
 	app.pages.AddPage(namespacePage, page, true, true)
 	app.tviewApp.SetFocus(picker.list.List)
 	return picker
+}
+
+func ignoreNamespaceMouse(action tview.MouseAction, _ *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+	return action, nil
 }
 
 type namespaceProcessList struct {
@@ -292,21 +316,25 @@ func (p *namespacePicker) refresh(inspect bool) {
 	ctx, cancel := context.WithCancel(p.ctx)
 	p.cancelScan = cancel
 	p.scanning = true
+	if p.cancelGroups != nil {
+		p.cancelGroups()
+	}
+	p.groupScan = false
 	p.updateProcessCount()
 	go func() {
 		processes, err := listNamespaceProcesses(ctx)
 		p.update(ctx, func() {
 			p.scanning = false
 			if err != nil {
-				p.updateProcessCount()
+				p.refreshGroups()
 				p.status.SetText(fmt.Sprintf("Cannot list processes: %v", err))
 				return
 			}
 			p.processes = processes
 			p.status.SetText("")
-			p.updateProcessList(p.filter.GetText())
+			p.refreshGroups()
 			if inspect {
-				p.inspectSelected(true)
+				p.inspectSelected(true, p.comparing)
 			}
 		})
 	}()
@@ -317,7 +345,14 @@ func (p *namespacePicker) updateProcessCount() {
 		p.count.SetText(fmt.Sprintf("Loading… %d of %d", len(p.visible), len(p.processes)))
 		return
 	}
-	p.count.SetText(fmt.Sprintf("%d of %d processes", len(p.visible), len(p.processes)))
+	switch {
+	case p.groupScan:
+		p.count.SetText(fmt.Sprintf("Grouping… %d of %d", len(p.visible), len(p.processes)))
+	case p.grouping:
+		p.count.SetText(fmt.Sprintf("%d/%d · Similar groups", len(p.visible), len(p.processes)))
+	default:
+		p.count.SetText(fmt.Sprintf("%d of %d processes", len(p.visible), len(p.processes)))
+	}
 }
 
 func (p *namespacePicker) updateProcessList(query string) {
@@ -329,6 +364,21 @@ func (p *namespacePicker) updateProcessList(query string) {
 	previous := p.list.GetCurrentItemIndex()
 	wasVisible := previous >= row && previous < row+height
 	p.visible = filterNamespaceProcesses(p.processes, query)
+	if len(p.groups) > 0 {
+		p.visible = slices.Clone(p.visible)
+		slices.SortStableFunc(p.visible, func(a, b namespaceProcess) int {
+			groupA, groupB := p.groups[a.processIdentity], p.groups[b.processIdentity]
+			if groupA == 0 || groupB == 0 {
+				return cmp.Compare(groupB, groupA)
+			}
+			return cmp.Compare(groupA, groupB)
+		})
+	}
+	title := "Processes"
+	if p.grouping {
+		title = "Similar descriptions"
+	}
+	p.list.SetTitle(title)
 	index := slices.IndexFunc(p.visible, func(process namespaceProcess) bool {
 		return p.cursor == process.processIdentity
 	})
@@ -339,6 +389,9 @@ func (p *namespacePicker) updateProcessList(query string) {
 	}
 	for _, process := range p.visible {
 		label := strings.TrimSpace(process.label())
+		if group := p.groups[process.processIdentity]; group != 0 {
+			label = fmt.Sprintf("G%d %s", group, label)
+		}
 		p.list.AddItem(tview.NewListItem(tview.Escape(label)))
 	}
 	p.list.SetCurrentItem(max(0, index))
@@ -381,16 +434,19 @@ func (p *namespacePicker) stopRead() {
 	}
 }
 
-func (p *namespacePicker) inspectSelected(preserveScroll bool) {
+func (p *namespacePicker) inspectSelected(preserveScroll, compare bool) {
 	process, ok := p.currentProcess()
 	if !ok || p.scanning {
+		if compare && !p.scanning {
+			p.status.SetText("Select a process to compare.")
+		}
 		return
 	}
 	p.dismissAttach()
 	p.stopRead()
 	p.stopLoad()
 	p.selected = nil
-	preserveScroll = preserveScroll && p.detail == process.processIdentity
+	preserveScroll = preserveScroll && p.detail == process.processIdentity && p.comparing == compare
 	p.detail = process.processIdentity
 	ctx, cancel := context.WithCancel(p.ctx)
 	p.cancelRead = cancel
@@ -401,14 +457,9 @@ func (p *namespacePicker) inspectSelected(preserveScroll bool) {
 		p.details.SetText("")
 		p.details.ScrollToBeginning()
 	}
+	p.comparing = compare
 	go func() {
-		data, err := readNamespaceDescription(ctx, process.processIdentity)
-		var views [namespaceViewCount]string
-		if err == nil && ctx.Err() == nil {
-			description := parseNamespaceDescription(string(data))
-			views[namespaceTopologyView] = description.topology()
-			views[namespaceRawView] = description.Raw
-		}
+		views, err := readNamespaceViews(ctx, process.processIdentity, compare)
 		p.update(ctx, func() {
 			if err != nil {
 				p.resetDetailViews()
@@ -421,19 +472,24 @@ func (p *namespacePicker) inspectSelected(preserveScroll bool) {
 			if preserveScroll {
 				p.saveDetailScroll()
 			}
-			p.selected = &process.processIdentity
 			p.detailText = views
 			p.showDetailView()
+			if compare {
+				p.status.SetText("")
+				return
+			}
+			p.selected = &process.processIdentity
 			p.status.SetText("F4 to attach an operator-associated export for PID " + process.pid + ".")
 		})
 	}()
 }
 
 func (p *namespacePicker) resetDetailViews() {
+	p.comparing = false
 	p.detailView = namespaceTopologyView
 	p.detailText = [namespaceViewCount]string{}
 	p.detailScroll = [namespaceViewCount][2]int{}
-	p.viewToggle.SetLabel("Ctrl+T Raw / Topology")
+	p.viewToggle.SetLabel("Ctrl+T Raw")
 }
 
 func (p *namespacePicker) saveDetailScroll() {
@@ -442,8 +498,8 @@ func (p *namespacePicker) saveDetailScroll() {
 }
 
 func (p *namespacePicker) toggleDetailView() {
-	if p.selected == nil {
-		p.status.SetText("Use F3 to view a namespace first.")
+	if p.detailText[namespaceTopologyView] == "" {
+		p.status.SetText("Use F3 or F6 to read a namespace first.")
 		return
 	}
 	p.saveDetailScroll()
@@ -454,9 +510,15 @@ func (p *namespacePicker) toggleDetailView() {
 func (p *namespacePicker) showDetailView() {
 	title, toggle := "Topology", "Ctrl+T Raw"
 	if p.detailView == namespaceRawView {
-		title, toggle = "Raw namespace", "Ctrl+T Topology"
+		title, toggle = "Raw namespace", "Ctrl+T View"
 	}
-	p.details.SetTitle(title + " of PID " + p.detail.pid)
+	if p.comparing {
+		title, toggle = "Compare", "Ctrl+T Raw"
+		if p.detailView == namespaceRawView {
+			title, toggle = "Raw comparison", "Ctrl+T Diff"
+		}
+	}
+	p.details.SetTitle(title + " · PID " + p.detail.pid)
 	p.viewToggle.SetLabel(toggle)
 	p.details.SetText(p.detailText[p.detailView])
 	offset := p.detailScroll[p.detailView]

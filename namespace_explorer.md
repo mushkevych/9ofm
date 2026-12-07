@@ -38,7 +38,7 @@ The process picker evolves into a modal Context Viewer. Use the existing cview a
 | 7 of 248 processes             |                                      |
 +--------------------------------+--------------------------------------+
 | F2 Filter  F3 View  F4 Attach  F5 Refresh  F6 Compare  F7 Reconstruct   |
-| Ctrl+T Raw / Topology      Ctrl+L Local                      Esc Exit |
+| Ctrl+T Raw / View   Ctrl+G Group   Ctrl+L Local               Esc Exit |
 +-----------------------------------------------------------------------+
 ```
 
@@ -52,9 +52,10 @@ Display independently scrollable process and namespace-detail areas, visible scr
 | F3 / Enter | View | Inspect the selected process and show its recorded mount and bind topology. Never changes the active context. |
 | F4 | Attach | Start the explicit read-only live 9P attachment workflow, using a selected or manually entered export endpoint. |
 | F5 | Refresh | Refresh the process list and selected namespace details. Preserve selection and scroll position where possible. |
-| F6 | Compare | Compare the selected and current namespace descriptions without attaching. |
+| F6 | Compare | Compare the selected description with 9ofm’s own process namespace. Show operation changes and working-directory changes separately. |
 | F7 | Reconstruct | Experimental; disabled until the research integration gate is met and runtime capabilities are available. |
-| Ctrl+T | Raw / Topology | Switch between the original description and its structured view. |
+| Ctrl+T | Raw / View | Switch between structured records or changes and their original descriptions. |
+| Ctrl+G | Group | Toggle groups of similar recorded descriptions. Each PID remains individually selectable. |
 | Ctrl+L | Local | Return to the original namespace and restore its saved pane paths. |
 | Tab / Shift+Tab | Focus | Cycle through focusable controls. |
 | Esc | Exit | Close the viewer or dismiss its active subdialog; restore previous focus. |
@@ -85,7 +86,7 @@ Unavailable actions remain visibly disabled with an explanation; F7 must not run
 
 ## Increment scopes
 
-### Completed increments (1–8)
+### Completed increments (1–9)
 
 See [namespace_explorer_log.md](namespace_explorer_log.md) for implementation and validation records.
 
@@ -101,15 +102,11 @@ See [namespace_explorer_log.md](namespace_explorer_log.md) for implementation an
 
 8. **Show recorded namespace topology.** F3 opens the ordered mount and bind records with destinations, sources, placement flags, and the working directory. Ctrl+T or its footer button switches to the raw description. Unknown and malformed records remain visible with line-level diagnostics. Channel labels describe recorded paths and leave accessibility and effective resolution unverified.
 
-### Pending increments (9–12)
+9. **Compare and group namespace descriptions.** F6 reports added, removed, changed and reordered records against 9ofm's process namespace. The comparison reports working-directory changes separately and provides both raw descriptions. Ctrl+G groups similar descriptions by canonical content, preserving the order of operations and excluding the working directory. Shared namespace identity remains unverified.
+
+### Pending increments (10–12)
 
 Complete the following in order, with a separate commit per increment. Each increment should leave the application usable and independently testable. Keep unimplemented actions visibly unavailable rather than providing stub actions that appear to succeed.
-
-#### Increment 9 — Namespace comparison and similarity grouping
-
-- Implement F6 for current-versus-selected descriptions. Compare ordered operations and report added, removed, changed or reordered records and CWD separately. Keep raw comparison available when parsing is incomplete.
-- Offer optional grouping by normalized description fingerprint, excluding CWD and preserving operation order. Label groups as similar descriptions, not verified shared namespaces. Do not merge or hide individual processes by default; confirm canonical content equality when grouping by hash.
-- **Acceptance:** Test distinct order, union flags, unknown records and CWD-only changes; users can still select each PID independently. No attachment or context change during comparison.
 
 #### Increment 10 — Cooperative export helper and discovery
 

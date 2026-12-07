@@ -147,6 +147,31 @@ func TestNamespacePickerActionsAndScrolling(t *testing.T) {
 
 	picker.visible = []namespaceProcess{{processIdentity: processIdentity{pid: "1"}}, {processIdentity: processIdentity{pid: "2"}}}
 	picker.selected = &processIdentity{pid: "2"}
+	picker.processes = picker.visible
+	picker.groups = map[processIdentity]int{picker.visible[0].processIdentity: 1, picker.visible[1].processIdentity: 1}
+	picker.grouping = true
+	picker.updateProcessList("")
+	if len(picker.visible) != 2 || picker.list.GetItemCount() != 2 || picker.list.GetCurrentItemIndex() != 1 {
+		t.Fatal("grouping hid a PID or changed selection")
+	}
+	mouse(picker.groupToggle, tview.MouseLeftClick)
+	if picker.grouping || len(picker.groups) != 0 || picker.list.GetCurrentItemIndex() != 1 {
+		t.Fatal("ungrouping did not retain the selected PID")
+	}
+	picker.comparing = true
+	picker.selected = nil
+	picker.detailText[namespaceRawView] = "Current description\nSelected description"
+	key(tcell.KeyCtrlT)
+	if picker.detailView != namespaceRawView || !strings.Contains(picker.details.GetText(false), "Selected description") {
+		t.Fatal("raw comparison requires an attachment selection")
+	}
+	key(tcell.KeyF4)
+	if picker.confirming || picker.cancelLoad != nil || explorer.active != nil {
+		t.Fatal("comparison enabled attachment")
+	}
+	key(tcell.KeyCtrlT)
+	picker.comparing = false
+	picker.selected = &processIdentity{pid: "2"}
 	mouse(picker.actions[1], tview.MouseLeftClick)
 	if !picker.confirming || ui.GetFocus() != picker.service {
 		t.Fatal("narrow footer Attach did not open the confirmation")

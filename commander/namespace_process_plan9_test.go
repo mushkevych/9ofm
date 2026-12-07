@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -131,6 +132,11 @@ func TestNamespaceProcessProviderIdentity(t *testing.T) {
 	identity := processes[i].processIdentity
 	if _, err := readNamespaceDescription(context.Background(), identity); err != nil {
 		t.Fatal(err)
+	}
+	views, err := readNamespaceViews(context.Background(), identity, true)
+	if err != nil || !strings.Contains(views[namespaceTopologyView], "No recorded operation changes.") ||
+		!strings.Contains(views[namespaceRawView], "Selected namespace (PID "+pid+")") {
+		t.Fatalf("self-comparison describes changes or omits raw source: %v, %s", err, views[namespaceTopologyView])
 	}
 	reused := identity
 	reused.qid.Vers++
