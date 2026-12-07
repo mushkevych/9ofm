@@ -1,9 +1,14 @@
 package view
 
 import (
+	"path/filepath"
+	"strconv"
+
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
+	"github.com/gdamore/tcell/v3/color"
 	"github.com/malivvan/editor"
+	editorruntime "github.com/malivvan/editor/runtime"
 )
 
 type editorViewport struct {
@@ -18,15 +23,65 @@ var (
 	_ editor.Screen   = (tcell.Screen)(nil)
 )
 
-func newEditorViewport(text string) *editorViewport {
-	buffer := editor.NewBufferFromString(text, "")
+// Use the bundled grammars verified for the viewer and editor.
+var editorSyntax = func() *editor.RuntimeFiles {
+	files := new(editor.RuntimeFiles)
+	for _, name := range []string{"go", "c", "python2", "json", "yaml", "toml", "markdown", "ini"} {
+		if file := editorruntime.Files.FindFile(editor.RTSyntax, name); file != nil {
+			files.AddFile(editor.RTSyntax, file)
+		}
+	}
+	return files
+}()
+
+var editorColors = func() editor.Colorscheme {
+	base := tcell.StyleDefault.Foreground(color.White).Background(color.Black)
+	return editor.Colorscheme{
+		"default":             base,
+		"comment":             base.Foreground(color.Silver).Italic(true),
+		"constant":            base.Foreground(color.Yellow),
+		"identifier":          base.Foreground(color.Aqua),
+		"statement":           base.Foreground(color.Fuchsia).Bold(true),
+		"preproc":             base.Foreground(color.Fuchsia),
+		"type":                base.Foreground(color.Lime),
+		"special":             base.Foreground(color.Aqua),
+		"symbol":              base.Foreground(color.Silver),
+		"line-number":         base.Foreground(color.Silver),
+		"current-line-number": base.Bold(true),
+	}
+}()
+
+func newEditorViewport(path, text string) *editorViewport {
+	// Only the basename is needed for syntax detection.
+	name := ""
+	if path != "" {
+		name = filepath.Base(path)
+	}
+	buffer := editor.NewBufferFromString(text, name)
 	buffer.Settings["ruler"] = false
 	buffer.Settings["hidecursoronblur"] = true
 	buffer.Settings["scrollmargin"] = float64(0)
 	view := editor.NewView(buffer)
 	view.Readonly = true
 	view.SetAutocompleteProvider(nil)
+	if path != "" {
+		buffer.Settings["cursorline"] = false
+		view.SetColorscheme(editorColors)
+		if filepath.Ext(path) != ".rc" {
+			view.SetRuntimeFiles(editorSyntax)
+		}
+	}
 	return &editorViewport{Box: tview.NewBox(), view: view}
+}
+
+func (v *editorViewport) goToLine(line int) {
+	cursor := v.view.Cursor
+	cursor.ResetSelection()
+	cursor.GotoLoc(editor.Loc{Y: line - 1})
+	_, _, width, height := v.GetRect()
+	if width > 0 && height > 0 {
+		v.view.Relocate()
+	}
 }
 
 func (v *editorViewport) find(query string, down bool) (bool, error) {
@@ -62,9 +117,16 @@ func (v *editorViewport) SetRect(x, y, width, height int) {
 	_, _, _, previousHeight := v.GetRect()
 	v.Box.SetRect(x, y, width, height)
 	v.view.SetRect(x, y, width, height)
+	v.updateRuler(width)
 	if height > 0 && height != previousHeight {
 		v.view.Topline = min(v.view.Topline, max(0, v.view.Buf.LinesNum()-height))
 	}
+}
+
+func (v *editorViewport) updateRuler(width int) {
+	// Keep at least one text cell when the gutter is visible.
+	v.view.Buf.Settings["ruler"] = v.view.Buf.Path != "" &&
+		width > len(strconv.Itoa(v.view.Buf.LinesNum()))+1
 }
 
 func (v *editorViewport) Draw(screen tcell.Screen) {
@@ -78,7 +140,10 @@ func (v *editorViewport) Draw(screen tcell.Screen) {
 		screen.HideCursor()
 	}
 	if width > 0 && height > 0 {
-		v.view.Draw(viewportScreen{Screen: screen, viewport: v, focused: focused})
+		v.updateRuler(width)
+		v.view.Draw(viewportScreen{
+			Screen: screen, viewport: v, focused: focused, monochrome: screen.Colors() == 0,
+		})
 	}
 }
 
@@ -133,12 +198,16 @@ func (v *editorViewport) MouseHandler() func(tview.MouseAction, *tcell.EventMous
 
 type viewportScreen struct {
 	editor.Screen
-	viewport *editorViewport
-	focused  bool
+	viewport   *editorViewport
+	focused    bool
+	monochrome bool
 }
 
 func (s viewportScreen) SetContent(x, y int, ch rune, combining []rune, style tcell.Style) {
 	if s.viewport.InRect(x, y) {
+		if s.monochrome {
+			style = style.Foreground(color.Default).Background(color.Default)
+		}
 		s.Screen.SetContent(x, y, ch, combining, style)
 	}
 }

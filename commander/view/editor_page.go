@@ -2,6 +2,8 @@ package view
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
@@ -15,17 +17,19 @@ type EditorPage struct {
 	query                                                                       string
 	search                                                                      func(string, func(string))
 	replace                                                                     func(string, func(string, string))
+	gotoLine                                                                    func(int, func(string))
+	gotoButton                                                                  *tview.Button
 	save                                                                        func()
 	saveUnavailable                                                             bool
 	saveButton, searchButton, replaceButton, nextButton, prevButton, exitButton *tview.Button
 }
 
 func NewEditorPage(text string, exit func()) *EditorPage {
-	return newEditorPage("Editor preview", text, exit)
+	return newEditorPage("Editor preview", "", text, exit)
 }
 
 func NewFileViewer(path, text string, search func(string, func(string)), exit func()) *EditorPage {
-	page := newEditorPage("VIEW [RO] — "+path, text, exit)
+	page := newEditorPage("VIEW [RO] — "+path, path, text, exit)
 	page.search = search
 	page.searchButton = tview.NewButton("F3: SEARCH")
 	page.nextButton = tview.NewButton("F7: NEXT")
@@ -58,6 +62,25 @@ func (p *EditorPage) SetSaveAction(save func(), unavailable error) {
 	p.saveButton.SetSelectedFunc(save)
 }
 
+func (p *EditorPage) SetGoToAction(prompt func(int, func(string))) {
+	p.gotoLine = prompt
+	p.gotoButton = tview.NewButton("F5: GOTO")
+	p.gotoButton.SetSelectedFunc(p.openGoTo)
+}
+
+func (p *EditorPage) openGoTo() {
+	p.gotoLine(p.viewport.view.Cursor.Y+1, func(input string) {
+		lines := p.viewport.view.Buf.LinesNum()
+		line, err := strconv.Atoi(strings.TrimSpace(input))
+		if err != nil || line < 1 || line > lines {
+			p.status = fmt.Sprintf("Enter a line from 1 to %d", lines)
+			return
+		}
+		p.viewport.goToLine(line)
+		p.status = ""
+	})
+}
+
 func (p *EditorPage) EditedBytes() []byte {
 	return p.viewport.view.Buf.Bytes(p.viewport.edit.crlf)
 }
@@ -88,10 +111,10 @@ func (p *EditorPage) openReplace() {
 	})
 }
 
-func newEditorPage(title, text string, exit func()) *EditorPage {
+func newEditorPage(title, path, text string, exit func()) *EditorPage {
 	page := &EditorPage{
 		Box:        tview.NewBox(),
-		viewport:   newEditorViewport(text),
+		viewport:   newEditorViewport(path, text),
 		title:      title,
 		exitButton: tview.NewButton("F10: EXIT"),
 	}
@@ -118,6 +141,10 @@ func newEditorPage(title, text string, exit func()) *EditorPage {
 		}
 		if event.Key() == tcell.KeyF4 && page.replace != nil {
 			page.openReplace()
+			return nil
+		}
+		if page.gotoLine != nil && (event.Key() == tcell.KeyF5 || event.Key() == tcell.KeyCtrlG) {
+			page.openGoTo()
 			return nil
 		}
 		if page.search != nil {
@@ -186,7 +213,9 @@ func (p *EditorPage) SetRect(x, y, width, height int) {
 		} else if width < 15 {
 			searchLabel = "FIND"
 		}
-		if width >= 8 && width < 13 {
+		if width >= 5 && width < 8 {
+			exitLabel = "×"
+		} else if width >= 8 && width < 13 {
 			exitLabel = "EXIT"
 		}
 		if p.saveButton != nil {
@@ -194,7 +223,7 @@ func (p *EditorPage) SetRect(x, y, width, height int) {
 			if width < 27 {
 				p.saveButton.SetLabel("SAVE")
 				searchLabel = "FIND"
-				if width >= 8 {
+				if width >= 12 {
 					exitLabel = "EXIT"
 				} else if width >= 5 {
 					exitLabel = "×"
@@ -229,6 +258,10 @@ func (p *EditorPage) Draw(screen tcell.Screen) {
 	}
 	if height > 1 {
 		title := p.title
+		if p.viewport.view.Buf.Path != "" {
+			cursor := p.viewport.view.Cursor
+			title += fmt.Sprintf("  Ln %d/%d, Col %d", cursor.Y+1, p.viewport.view.Buf.LinesNum(), cursor.X+1)
+		}
 		if p.saveUnavailable {
 			title = "[SAVE UNAVAILABLE] " + title
 		}
@@ -268,11 +301,16 @@ func (p *EditorPage) footerOptions() []*tview.Button {
 	if p.searchButton == nil {
 		return nil
 	}
+	var buttons []*tview.Button
 	if p.saveButton != nil {
-		return []*tview.Button{p.saveButton, p.searchButton, p.replaceButton, p.nextButton, p.prevButton}
+		buttons = append(buttons, p.saveButton)
 	}
+	buttons = append(buttons, p.searchButton)
 	if p.replaceButton != nil {
-		return []*tview.Button{p.searchButton, p.replaceButton, p.nextButton, p.prevButton}
+		buttons = append(buttons, p.replaceButton)
 	}
-	return []*tview.Button{p.searchButton, p.nextButton, p.prevButton}
+	if p.gotoButton != nil {
+		buttons = append(buttons, p.gotoButton)
+	}
+	return append(buttons, p.nextButton, p.prevButton)
 }

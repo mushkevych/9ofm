@@ -141,8 +141,15 @@ func (app *Application) openSelectedText(editing bool) {
 	} else {
 		page = view.NewFileViewer(path, string(data), search, closePage)
 	}
+	page.SetGoToAction(func(line int, submit func(string)) {
+		app.showEditorGoTo(line, submit, page)
+	})
 	app.pages.AddAndSwitchToPage(pageName, page, true)
 	app.tviewApp.SetFocus(page)
+}
+
+func (app *Application) showEditorGoTo(line int, submit func(string), focus tview.Primitive) {
+	app.showEditorPrompt("Go to line", "Line ", strconv.Itoa(line), "Go", submit, focus)
 }
 
 func (app *Application) showFileError(path string, editing bool, err error, focus tview.Primitive) {
@@ -214,9 +221,13 @@ func (app *Application) showViewerError(message string, focus tview.Primitive) {
 }
 
 func (app *Application) showViewerSearch(query string, submit func(string), focus tview.Primitive) {
+	app.showEditorPrompt("Find literal text", "Search ", query, "Find", submit, focus)
+}
+
+func (app *Application) showEditorPrompt(title, label, value, action string, submit func(string), focus tview.Primitive) {
 	dialog := tview.NewModal()
-	dialog.SetText("Find literal text")
-	dialog.GetForm().AddInputField("Search ", query, 24, nil, nil)
+	dialog.SetText(title)
+	dialog.GetForm().AddInputField(label, value, 24, nil, nil)
 	field := dialog.GetForm().GetFormItem(0).(*tview.InputField)
 	done := func(accepted bool) {
 		app.closeViewerDialog(focus)
@@ -231,7 +242,7 @@ func (app *Application) showViewerSearch(query string, submit func(string), focu
 		}
 		return event
 	})
-	dialog.AddButtons([]string{"Find", "Cancel"})
+	dialog.AddButtons([]string{action, "Cancel"})
 	dialog.SetDoneFunc(func(index int, _ string) { done(index == 0) })
 	app.showViewerDialog(dialog)
 }

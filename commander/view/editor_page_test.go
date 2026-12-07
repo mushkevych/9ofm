@@ -146,3 +146,77 @@ func TestFileViewerSearchAndReadOnlyInput(t *testing.T) {
 		t.Fatalf("missing search status = %q", viewer.status)
 	}
 }
+
+func TestFileSyntaxAndGoToLine(t *testing.T) {
+	for path, want := range map[string]string{
+		"main.go": "go", "main.c": "c", "main.py": "python", "data.json": "json",
+		"config.yaml": "yaml", "config.toml": "toml", "README.md": "markdown",
+		"settings.ini": "ini", "script.rc": "Unknown", "notes.unknown": "Unknown",
+	} {
+		if got := newEditorViewport(path, "example").view.Buf.FileType(); got != want {
+			t.Errorf("syntax for %s = %s, want %s", path, got, want)
+		}
+	}
+
+	terminal := vt.NewMockTerm(vt.MockOptSize{X: 80, Y: 10})
+	screen, err := tcell.NewTerminfoScreenFromTty(terminal, tcell.OptColors(16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(screen.Fini)
+
+	const original = "package main\n\n// comment\nvar longVariableName = 42\n"
+	page, err := NewFileEditor("/main.go", original, func(string, func(string)) {}, func(string, func(string, string)) {}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := "4"
+	page.SetGoToAction(func(_ int, submit func(string)) { submit(input) })
+	focus := func(p tview.Primitive) { p.Focus(nil) }
+	page.Focus(focus)
+	page.SetRect(0, 0, 80, 5)
+	page.Draw(screen)
+	line, _, _ := screen.Get(0, 1)
+	keyword, keywordStyle, _ := screen.Get(2, 1)
+	_, gapStyle, _ := screen.Get(9, 1)
+	if line != "1" || keyword != "p" || keywordStyle.GetForeground() == gapStyle.GetForeground() {
+		t.Fatalf("first line rendering = %q %q, keyword style %v, gap style %v", line, keyword, keywordStyle, gapStyle)
+	}
+
+	page.viewport.InputHandler()(tcell.NewEventKey(tcell.KeyF5, "", tcell.ModNone), focus)
+	if got := page.viewport.view.Cursor.Y; got != 3 || page.viewport.view.Topline == 0 {
+		t.Fatalf("F5 cursor line = %d, top = %d", got+1, page.viewport.view.Topline)
+	}
+	input = "2"
+	x, y, _, _ := page.gotoButton.GetRect()
+	event := tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone)
+	if consumed, _ := page.MouseHandler()(tview.MouseLeftClick, event, focus); !consumed || page.viewport.view.Cursor.Y != 1 {
+		t.Fatal("GOTO click did not jump to line 2")
+	}
+
+	page.SetRect(0, 0, 12, 5)
+	input = "4"
+	key := page.viewport.InputHandler()
+	key(tcell.NewEventKey(tcell.KeyCtrlG, "", tcell.ModNone), focus)
+	page.Draw(screen)
+	key(tcell.NewEventKey(tcell.KeyEnd, "", tcell.ModNone), focus)
+	page.Draw(screen)
+	row := 1 + page.viewport.view.Cursor.Y - page.viewport.view.Topline
+	if digit, _, _ := screen.Get(10, row); digit != "2" {
+		t.Fatalf("horizontal scrolling did not reveal the end of line 4: got %q", digit)
+	}
+
+	page.SetRect(0, 0, 1, 5)
+	page.Draw(screen)
+	input = "99"
+	key(tcell.NewEventKey(tcell.KeyCtrlG, "", tcell.ModNone), focus)
+	if page.viewport.view.Cursor.Y != 3 || page.status != "Enter a line from 1 to 5" {
+		t.Fatalf("invalid jump moved the cursor or returned the wrong status: %q", page.status)
+	}
+	if page.Dirty() || string(page.EditedBytes()) != original {
+		t.Fatal("highlighting or navigation modified the buffer")
+	}
+}

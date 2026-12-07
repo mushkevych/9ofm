@@ -20,6 +20,16 @@ viewer. Press `F3` or `Ctrl+F` for case-sensitive literal search. Use `F7` and
 `F8` to move between matches, and `F10`, `Esc`, or **EXIT** to return.
 `Ctrl+E` opens the static editor preview.
 
+In both the viewer and editor, use `F5`, `Ctrl+G`, or **GOTO** to jump
+to a line. Long lines scroll horizontally as you move the cursor. The
+viewport shows line numbers when there is room, and narrower footers
+keep their hidden actions available by keyboard.
+
+Both modes use the editor's embedded micro syntax grammars for Go, C,
+Python (`.py`), JSON, YAML, TOML, Markdown, and INI. Other files,
+including Plan 9 rc scripts, display as plain text. Syntax coloring
+works offline.
+
 The viewer reads up to 4 MiB by default. Set `9OFM_VIEW_MAX_BYTES` to a positive
 integer to change the limit. It rejects directories, non-regular files, and
 text containing NUL bytes or bare carriage returns. The editor displays CRLF

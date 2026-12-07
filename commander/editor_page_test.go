@@ -115,6 +115,14 @@ func TestF3ViewerUsesFocusedPaneSession(t *testing.T) {
 	key(tcell.KeyRune, "right")
 	key(tcell.KeyEnter, "")
 	checkPage(fileViewerPage)
+	previousFocus := ui.GetFocus()
+	key(tcell.KeyF5, "")
+	checkPage(viewerDialogPage)
+	key(tcell.KeyEscape, "")
+	checkPage(fileViewerPage)
+	if ui.GetFocus() != previousFocus {
+		t.Fatal("canceling go-to-line did not restore viewport focus")
+	}
 	key(tcell.KeyEscape, "")
 	checkPage(mainPage)
 	if ui.GetFocus() != pane || app.BetaPanel.GetSelectedFileNode().AbsPath() != "/right/source" {
