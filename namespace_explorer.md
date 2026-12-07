@@ -38,7 +38,7 @@ The process picker evolves into a modal Context Viewer. Use the existing cview a
 | 7 of 248 processes             |                                      |
 +--------------------------------+--------------------------------------+
 | F2 Filter  F3 View  F4 Attach  F5 Refresh  F6 Compare  F7 Reconstruct   |
-| Enter View                 Ctrl+L Local                      Esc Exit |
+| Ctrl+T Raw / Topology      Ctrl+L Local                      Esc Exit |
 +-----------------------------------------------------------------------+
 ```
 
@@ -49,11 +49,12 @@ Display independently scrollable process and namespace-detail areas, visible scr
 | Key | Footer action | Behavior |
 | --- | --- | --- |
 | F2 | Filter | Focus the process filter; match PID, name or user. |
-| F3 / Enter | View | Inspect the selected process's namespace description and, once implemented, its structured topology. Never changes the active context. |
+| F3 / Enter | View | Inspect the selected process and show its recorded mount and bind topology. Never changes the active context. |
 | F4 | Attach | Start the explicit read-only live 9P attachment workflow, using a selected or manually entered export endpoint. |
 | F5 | Refresh | Refresh the process list and selected namespace details. Preserve selection and scroll position where possible. |
 | F6 | Compare | Compare the selected and current namespace descriptions without attaching. |
 | F7 | Reconstruct | Experimental; disabled until the research integration gate is met and runtime capabilities are available. |
+| Ctrl+T | Raw / Topology | Switch between the original description and its structured view. |
 | Ctrl+L | Local | Return to the original namespace and restore its saved pane paths. |
 | Tab / Shift+Tab | Focus | Cycle through focusable controls. |
 | Esc | Exit | Close the viewer or dismiss its active subdialog; restore previous focus. |
@@ -64,7 +65,7 @@ Unavailable actions remain visibly disabled with an explanation; F7 must not run
 
 ### Three distinct modes
 
-- **View:** Read `/proc/<pid>/ns` as data. Show raw text and, when implemented, a structured mount/bind topology. This is not a filesystem listing or a reconstruction. Do not resolve target paths through 9ofm's own namespace and present the results as target contents.
+- **View:** Read `/proc/<pid>/ns` as data. Show the original text and a structured mount/bind topology in recorded order. Highlight unknown records and identify named service paths and unnamed pipe channels where the description permits. This is not a filesystem listing or a reconstruction. Do not resolve target paths through 9ofm's own namespace and present the results as target contents.
 - **Attach:** Browse the actual tree exposed by a cooperating 9P service through the existing isolated read-only session. Display its source, logical root and identity verification level.
 - **Reconstruct:** Experimental isolated replay. Do not provide a browsable reconstructed context until the separate research plan's integration gate has been met. Never silently fall back to the local tree or label an approximation as the live target namespace.
 
@@ -84,7 +85,7 @@ Unavailable actions remain visibly disabled with an explanation; F7 must not run
 
 ## Increment scopes
 
-### Completed increments (1–7)
+### Completed increments (1–8)
 
 See [namespace_explorer_log.md](namespace_explorer_log.md) for implementation and validation records.
 
@@ -98,15 +99,11 @@ See [namespace_explorer_log.md](namespace_explorer_log.md) for implementation an
 
 7. **Filter and refresh processes.** F2 focuses a live, case-insensitive filter for PID, name, and user. The list is ordered by numeric PID and displays its result count. F5 refreshes the process snapshot and the selected description asynchronously. Selection follows the process directory identity across snapshots. If it disappears or changes, select a process explicitly before inspecting or attaching.
 
-### Pending increments (8–12)
+8. **Show recorded namespace topology.** F3 opens the ordered mount and bind records with destinations, sources, placement flags, and the working directory. Ctrl+T or its footer button switches to the raw description. Unknown and malformed records remain visible with line-level diagnostics. Channel labels describe recorded paths and leave accessibility and effective resolution unverified.
+
+### Pending increments (9–12)
 
 Complete the following in order, with a separate commit per increment. Each increment should leave the application usable and independently testable. Keep unimplemented actions visibly unavailable rather than providing stub actions that appear to succeed.
-
-#### Increment 8 — Structured namespace parser and topology viewer
-
-- Parse supported `/proc/<pid>/ns` records into an ordered representation of bind/mount operations, flags, paths, named/unnamed channels and the working directory. Follow Plan 9 quoting rules; preserve raw lines, order, and unknown/malformed records with diagnostics. Do not execute the text.
-- Add raw and topology views to F3. Show mount/bind destinations and union operation ordering; distinguish recorded topology from verified effective resolution. Include source/target paths and inaccessible or unknown records. Avoid pretending unlisted directories are absent.
-- **Acceptance:** Fixture tests for quoted paths, union flags/order, unnamed mounts, CWD, unknown/malformed lines and empty input; raw source remains accessible. Inspection does not create a session or change either pane.
 
 #### Increment 9 — Namespace comparison and similarity grouping
 

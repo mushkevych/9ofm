@@ -124,6 +124,27 @@ func TestNamespacePickerActionsAndScrolling(t *testing.T) {
 		t.Fatalf("list top offset = %d", row)
 	}
 
+	raw := "bind -a '#c' /dev\ncd /\n"
+	picker.detail = processIdentity{pid: "2"}
+	picker.selected = &picker.detail
+	picker.detailText = [namespaceViewCount]string{parseNamespaceDescription(raw).topology(), raw}
+	picker.showDetailView()
+	picker.details.ScrollTo(1, 0)
+	key(tcell.KeyCtrlT)
+	if picker.detailView != namespaceRawView || picker.details.GetText(false) != raw {
+		t.Fatal("Ctrl+T did not expose the original description")
+	}
+	mouse(picker.viewToggle, tview.MouseLeftClick)
+	if picker.detailView != namespaceTopologyView || !strings.Contains(picker.details.GetText(false), "bind · after") {
+		t.Fatal("the view button did not restore the topology")
+	}
+	if row, _ := picker.details.GetScrollOffset(); row != 1 {
+		t.Fatalf("topology scroll offset = %d, want 1", row)
+	}
+	if explorer.active != nil || picker.cancelLoad != nil {
+		t.Fatal("switching display modes initiated an attachment")
+	}
+
 	picker.visible = []namespaceProcess{{processIdentity: processIdentity{pid: "1"}}, {processIdentity: processIdentity{pid: "2"}}}
 	picker.selected = &processIdentity{pid: "2"}
 	mouse(picker.actions[1], tview.MouseLeftClick)

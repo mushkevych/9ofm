@@ -20,29 +20,39 @@ type namespaceExplorer struct {
 	readError error
 }
 
+const (
+	namespaceTopologyView = iota
+	namespaceRawView
+	namespaceViewCount
+)
+
 type namespacePicker struct {
-	explorer   *namespaceExplorer
-	list       *namespaceProcessList
-	processes  []namespaceProcess
-	visible    []namespaceProcess
-	cursor     processIdentity
-	prompt     bool
-	filter     *tview.InputField
-	count      *tview.TextView
-	scanning   bool
-	cancelScan context.CancelFunc
-	detail     processIdentity
-	details    *tview.TextView
-	service    *tview.InputField
-	actions    []*tview.Button
-	confirming bool
-	status     *tview.TextView
-	previous   tview.Primitive
-	selected   *processIdentity
-	ctx        context.Context
-	close      context.CancelFunc
-	cancelRead context.CancelFunc
-	cancelLoad context.CancelFunc
+	explorer     *namespaceExplorer
+	list         *namespaceProcessList
+	processes    []namespaceProcess
+	visible      []namespaceProcess
+	cursor       processIdentity
+	prompt       bool
+	filter       *tview.InputField
+	count        *tview.TextView
+	scanning     bool
+	cancelScan   context.CancelFunc
+	detail       processIdentity
+	details      *tview.TextView
+	viewToggle   *tview.Button
+	detailView   int
+	detailText   [namespaceViewCount]string
+	detailScroll [namespaceViewCount][2]int
+	service      *tview.InputField
+	actions      []*tview.Button
+	confirming   bool
+	status       *tview.TextView
+	previous     tview.Primitive
+	selected     *processIdentity
+	ctx          context.Context
+	close        context.CancelFunc
+	cancelRead   context.CancelFunc
+	cancelLoad   context.CancelFunc
 }
 
 func (app *Application) addNamespaceHeader() {
@@ -95,6 +105,7 @@ func (p *namespacePicker) moveFocus(back bool) {
 	for _, button := range p.actions {
 		fields = append(fields, button)
 	}
+	fields = append(fields, p.viewToggle)
 	for i, field := range fields {
 		if field == p.explorer.app.tviewApp.GetFocus() {
 			step := 1
@@ -121,7 +132,7 @@ func (p *namespacePicker) handleKey(key tcell.Key) bool {
 		}
 	case tcell.KeyCtrlC, tcell.KeyCtrlN:
 		return true
-	case tcell.KeyF2, tcell.KeyF3, tcell.KeyF4, tcell.KeyF5, tcell.KeyF6, tcell.KeyF7, tcell.KeyCtrlL, tcell.KeyEscape:
+	case tcell.KeyF2, tcell.KeyF3, tcell.KeyF4, tcell.KeyF5, tcell.KeyF6, tcell.KeyF7, tcell.KeyCtrlL, tcell.KeyCtrlT, tcell.KeyEscape:
 		p.runAction(key)
 	default:
 		return false
@@ -140,6 +151,8 @@ func (p *namespacePicker) runAction(key tcell.Key) {
 		p.refresh(true)
 	case tcell.KeyF4:
 		p.attachAction()
+	case tcell.KeyCtrlT:
+		p.toggleDetailView()
 	case tcell.KeyCtrlL:
 		p.dismissAttach()
 		p.returnLocal()
@@ -222,6 +235,9 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 		}
 		page.AddItem(footer, 1, 0, false)
 	}
+	picker.viewToggle = tview.NewButton("Ctrl+T Raw / Topology")
+	picker.viewToggle.SetSelectedFunc(func() { picker.runAction(tcell.KeyCtrlT) })
+	page.AddItem(picker.viewToggle, 1, 0, false)
 	unavailable := tview.NewTextView()
 	unavailable.SetText("Unavailable in this version\nF6 Compare · F7 Reconstruct")
 	for _, label := range []*tview.TextView{picker.status, picker.count, unavailable} {
@@ -344,6 +360,7 @@ func (p *namespacePicker) updateProcessList(query string) {
 		p.status.SetText("")
 	}
 	p.detail = processIdentity{}
+	p.resetDetailViews()
 	p.details.SetTitle("Namespace")
 	switch {
 	case len(p.processes) == 0:
@@ -373,35 +390,77 @@ func (p *namespacePicker) inspectSelected(preserveScroll bool) {
 	p.stopRead()
 	p.stopLoad()
 	p.selected = nil
-	row, column := 0, 0
 	preserveScroll = preserveScroll && p.detail == process.processIdentity
-	if preserveScroll {
-		row, column = p.details.GetScrollOffset()
-	}
 	p.detail = process.processIdentity
 	ctx, cancel := context.WithCancel(p.ctx)
 	p.cancelRead = cancel
 	p.status.SetText("Reading namespace for PID " + process.pid + "…")
-	p.details.SetTitle("Namespace of PID " + process.pid)
 	if !preserveScroll {
+		p.resetDetailViews()
+		p.details.SetTitle("Namespace of PID " + process.pid)
 		p.details.SetText("")
 		p.details.ScrollToBeginning()
 	}
 	go func() {
 		data, err := readNamespaceDescription(ctx, process.processIdentity)
+		var views [namespaceViewCount]string
+		if err == nil && ctx.Err() == nil {
+			description := parseNamespaceDescription(string(data))
+			views[namespaceTopologyView] = description.topology()
+			views[namespaceRawView] = description.Raw
+		}
 		p.update(ctx, func() {
 			if err != nil {
+				p.resetDetailViews()
 				p.status.SetText("")
+				p.details.SetTitle("Namespace of PID " + process.pid)
 				p.details.SetText(fmt.Sprintf("Cannot read namespace for PID %s: %v", process.pid, err))
 				p.details.ScrollToBeginning()
 				return
 			}
+			if preserveScroll {
+				p.saveDetailScroll()
+			}
 			p.selected = &process.processIdentity
-			p.details.SetText(string(data))
-			p.details.ScrollTo(row, column)
+			p.detailText = views
+			p.showDetailView()
 			p.status.SetText("F4 to attach an operator-associated export for PID " + process.pid + ".")
 		})
 	}()
+}
+
+func (p *namespacePicker) resetDetailViews() {
+	p.detailView = namespaceTopologyView
+	p.detailText = [namespaceViewCount]string{}
+	p.detailScroll = [namespaceViewCount][2]int{}
+	p.viewToggle.SetLabel("Ctrl+T Raw / Topology")
+}
+
+func (p *namespacePicker) saveDetailScroll() {
+	row, column := p.details.GetScrollOffset()
+	p.detailScroll[p.detailView] = [2]int{row, column}
+}
+
+func (p *namespacePicker) toggleDetailView() {
+	if p.selected == nil {
+		p.status.SetText("Use F3 to view a namespace first.")
+		return
+	}
+	p.saveDetailScroll()
+	p.detailView = (p.detailView + 1) % namespaceViewCount
+	p.showDetailView()
+}
+
+func (p *namespacePicker) showDetailView() {
+	title, toggle := "Topology", "Ctrl+T Raw"
+	if p.detailView == namespaceRawView {
+		title, toggle = "Raw namespace", "Ctrl+T Topology"
+	}
+	p.details.SetTitle(title + " of PID " + p.detail.pid)
+	p.viewToggle.SetLabel(toggle)
+	p.details.SetText(p.detailText[p.detailView])
+	offset := p.detailScroll[p.detailView]
+	p.details.ScrollTo(offset[0], offset[1])
 }
 
 func (p *namespacePicker) stopLoad() {
