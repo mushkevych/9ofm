@@ -2,11 +2,14 @@ package commander
 
 import (
 	"errors"
+	"io/fs"
 	"strings"
 	"syscall"
 	"testing"
+	"testing/fstest"
 
 	tview "codeberg.org/tslocum/cview"
+	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/internal/exportregistry"
 )
 
@@ -59,5 +62,62 @@ func TestNamespaceHeaderLabels(t *testing.T) {
 	if e.headerRoot.GetLabel() != "B reset to / · Claimed root /published · /srv/example" ||
 		!strings.Contains(e.header.GetLabel(), "9P unavailable") {
 		t.Fatal("export fallback, claimed root, or availability is missing")
+	}
+}
+
+type namespaceHistoryFixture struct {
+	fstest.MapFS
+	errors map[string]error
+}
+
+func (f namespaceHistoryFixture) Open(name string) (fs.File, error) {
+	if err := f.errors[name]; err != nil {
+		return nil, err
+	}
+	return f.MapFS.Open(name)
+}
+
+func (f namespaceHistoryFixture) Stat(name string) (fs.FileInfo, error) {
+	if err := f.errors[name]; err != nil {
+		return nil, err
+	}
+	return f.MapFS.Stat(name)
+}
+
+func TestNamespaceHistoryFallbackPolicy(t *testing.T) {
+	disconnected := errors.New("export disconnected")
+	for _, tc := range []struct {
+		name     string
+		faults   map[string]error
+		wantPath string
+		fallback bool
+		wantErr  error
+	}{
+		{name: "valid", wantPath: "/right"},
+		{name: "denied saved path", faults: map[string]error{"right": fs.ErrPermission}, wantPath: "/", fallback: true},
+		{name: "missing saved path", faults: map[string]error{"right": errExportPathUnavailable}, wantPath: "/", fallback: true},
+		{name: "lost transport", faults: map[string]error{"right": disconnected}, wantErr: disconnected},
+		{name: "fallback root denied", faults: map[string]error{"right": fs.ErrNotExist, ".": fs.ErrPermission}, fallback: true, wantErr: fs.ErrPermission},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := namespaceHistoryFixture{
+				MapFS:  fstest.MapFS{"left/item": {}, "right/item": {}},
+				errors: tc.faults,
+			}
+			session := model.NewReadOnlyFilesystemSession(root)
+			panes, fallback, err := loadExportPaneViews(session, [2]string{"/left", "/right"})
+			if !errors.Is(err, tc.wantErr) || fallback != [2]bool{false, tc.fallback} {
+				t.Fatalf("load error = %v, fallback = %v", err, fallback)
+			}
+			if tc.wantErr != nil {
+				if panes[1] != nil || !strings.HasPrefix(err.Error(), "panel B: ") {
+					t.Fatalf("failed right pane returned a view or lost its error context: %v", err)
+				}
+				return
+			}
+			if left, right := panes[0].ModelTree.GetPwd(), panes[1].ModelTree.GetPwd(); left != "/left" || right != tc.wantPath {
+				t.Fatalf("pane paths = %q, %q, want /left, %q", left, right, tc.wantPath)
+			}
+		})
 	}
 }

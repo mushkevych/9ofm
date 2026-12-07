@@ -177,16 +177,30 @@ func TestNamespacePickerActionsAndScrolling(t *testing.T) {
 	if !picker.confirming || ui.GetFocus() != picker.service {
 		t.Fatal("narrow footer Attach did not open the confirmation")
 	}
-	picker.showExports([]exportregistry.Record{{Endpoint: "/srv/registered", TargetPID: 2, Root: "/registered-root"}}, nil)
+	registered := exportregistry.Record{Endpoint: "/srv/registered", TargetPID: 2, Root: "/registered-root"}
+	picker.showExports([]exportregistry.Record{
+		registered, {Endpoint: "/srv/other", TargetPID: 99},
+	}, nil)
 	if item := picker.exports.GetItem(0); !strings.Contains(item.GetSecondaryText(), "PID 2 unverified") {
 		t.Fatal("registered PID claim lacks an unverified label")
 	}
 	key(tcell.KeyTab)
+	key(tcell.KeyDown)
 	key(tcell.KeyCtrlM)
-	if picker.service.GetText() != "/srv/registered" || !picker.confirming || picker.cancelLoad != nil {
+	if picker.service.GetText() != "" || picker.registration != nil ||
+		!strings.Contains(picker.status.GetText(true), "claims PID 99") {
+		t.Fatal("an export claiming a different PID was accepted")
+	}
+	key(tcell.KeyUp)
+	key(tcell.KeyCtrlM)
+	if picker.service.GetText() != "/srv/registered" || picker.registration == nil || *picker.registration != registered ||
+		!picker.confirming || picker.cancelLoad != nil {
 		t.Fatal("choosing a registration should only prefill the endpoint")
 	}
 	picker.service.SetText("/srv/9ofm-test")
+	if picker.registration != nil {
+		t.Fatal("manual endpoint editing retained the old registration")
+	}
 	key(tcell.KeyEnter)
 	if !picker.confirming || picker.cancelLoad != nil {
 		t.Fatal("Enter in the endpoint field submitted the attachment")

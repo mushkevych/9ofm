@@ -84,3 +84,11 @@ The two-row header shows the context type, endpoint, claimed source root for a r
 - The 9front serial smoke test completed Local → export A → export B → Local → export A. Both distinct saved Local paths and both distinct saved A paths were restored. Exiting with A active left no helper mount directories. Interrupting the publishers removed both service entries and registrations.
 - Plan 9 AMD64 cross-builds and macOS ARM64 tests and build passed. A macOS pseudo-terminal smoke test confirmed that Ctrl+N left the file panes active, the helper invocation was rejected, and the disposable pane files were unchanged. The harness terminated the app after those checks.
 - F10 Quit in the serial harness and graphical Rio, Drawterm, and `vt` were unverified for this increment.
+
+## Follow-up validation · December 7, 2026
+
+The user confirmed that 9ofm starts and runs in Rio. This confirms launch and basic operation. The report did not cover the full Context Viewer workflow in Rio.
+
+The new unit tests distinguish recoverable saved-path failures from transport errors and check that a failed root fallback reports the affected pane. The picker tests reject a registration claiming a different PID and check that editing the endpoint clears the chosen registration without submitting the attachment.
+
+macOS `go test ./...` passed. The Plan 9 AMD64 binaries cross-built, and the full commander, publisher, and registry suites and the native read-only export probe passed on 9front.
