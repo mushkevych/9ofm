@@ -1,55 +1,22 @@
 #!/bin/sh
-# Generate test coverage statistics for Go packages.
-#
-# Works around the fact that `go test -coverprofile` currently does not work
-# with multiple packages, see https://code.google.com/p/go/issues/detail?id=6909
-#
-# Usage: script/coverage [--html|--coveralls]
-#
-#     --html      Additionally create HTML report and open it in browser
-#     --coveralls Push coverage statistics to coveralls.io
-#
-# Source: https://github.com/mlafeldt/chef-runner/blob/v0.7.0/script/coverage
-
-set -e
+set -eu
 
 workdir=.cover
 profile="$workdir/cover.out"
-mode=count
 
-generate_cover_data() {
-    rm -rf "$workdir"
-    mkdir "$workdir"
+case "${1:-}" in
+    ""|--html|--coveralls) ;;
+    *)
+        echo "Usage: $0 [--html|--coveralls]" >&2
+        exit 1
+        ;;
+esac
 
-    for pkg in "$@"; do
-        f="$workdir/$(echo $pkg | tr / -).cover"
-        go test -v -covermode="$mode" -coverprofile="$f" "$pkg"
-    done
+mkdir -p "$workdir"
+go test -covermode=count -coverpkg=./... -coverprofile="$profile" ./...
 
-    echo "mode: $mode" >"$profile"
-    grep -h -v "^mode:" "$workdir"/*.cover >>"$profile"
-}
-
-show_cover_report() {
-    go tool cover -${1}="$profile"
-}
-
-push_to_coveralls() {
-    echo "Pushing coverage statistics to coveralls.io"
-    goveralls -coverprofile="$profile"
-}
-
-generate_cover_data $(go list ./...)
-case "$1" in
-"")
-    show_cover_report func
-    ;;
---html)
-    show_cover_report html
-    ;;
---coveralls)
-    push_to_coveralls
-    ;;
-*)
-    echo >&2 "error: invalid option: $1"; exit 1 ;;
+case "${1:-}" in
+    "") go tool cover -func="$profile" ;;
+    --html) go tool cover -html="$profile" -o "$workdir/cover.html" ;;
+    --coveralls) goveralls -coverprofile="$profile" ;;
 esac

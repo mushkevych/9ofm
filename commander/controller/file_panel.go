@@ -1,14 +1,14 @@
 package controller
 
 import (
+	"fmt"
+	"regexp"
+
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
-
-	"fmt"
 	log "github.com/sirupsen/logrus"
-	"regexp"
 )
 
 type ViewOptionChangeListener func() error
@@ -20,7 +20,7 @@ var diffTypeColor = map[model.DiffType]tcell.Color{
 	model.Unmodified: tcell.ColorWhite,
 }
 
-// FilePanelController holds the UI objects and data models for populating the File Tree Panel.
+// FilePanelController displays a directory within the active filesystem session.
 type FilePanelController struct {
 	name               string
 	table              *tview.Table
@@ -42,7 +42,6 @@ func NewFilePanelController(name string) *FilePanelController {
 	table.SetFixed(1, 0)
 	table.SetSelectable(true, false)
 
-	// SetSelectedFunc function is handler for tcell.KeyEnter
 	table.SetSelectedFunc(func(row int, column int) {
 		fileNode, ok := table.GetCell(row, column).Reference.(*model.FileNode)
 		if !ok {
@@ -61,7 +60,7 @@ func NewFilePanelController(name string) *FilePanelController {
 			return
 		}
 
-		newSelectedRow := 1 // row that should be selected after navigateTo function is complete
+		newSelectedRow := 1
 		for rowIdx := 1; rowIdx < table.GetRowCount(); rowIdx++ {
 			cellText = string(table.GetCell(rowIdx, FILE_NAME_COLUMN_INDEX).Text)
 			if cellText == selectedFileName {
@@ -76,7 +75,6 @@ func NewFilePanelController(name string) *FilePanelController {
 
 	table.SetSelectionChangedFunc(func(row, column int) {
 		if row, _ := table.GetSelection(); row == 0 {
-			// select top-most row, instead of a header
 			table.Select(1, 0)
 		}
 	})
@@ -164,7 +162,6 @@ func (c *FilePanelController) notifyOnViewOptionChangeListeners() error {
 	return nil
 }
 
-// toggleShowDiffType will show/hide the selected DiffType in the model pane.
 func (c *FilePanelController) toggleShowDiffType(diffType model.DiffType) error {
 	c.ftv.ToggleShowDiffType(diffType)
 
@@ -173,11 +170,10 @@ func (c *FilePanelController) toggleShowDiffType(diffType model.DiffType) error 
 		return err
 	}
 
-	// we need to render the changes to the status pane as well (not just this contoller/controller)
 	return c.notifyOnViewOptionChangeListeners()
 }
 
-// Render flushes the state objects (file tree) to the pane.
+// Render rebuilds the pane from its file tree.
 func (c *FilePanelController) Render() error {
 	log.Tracef("controller.Render() %s", c.Name())
 
@@ -214,7 +210,6 @@ func (c *FilePanelController) renderTable() {
 	}
 
 	if row, _ := table.GetSelection(); row == 0 {
-		// select top-most row, instead of a header
 		table.Select(1, 0)
 	}
 }
@@ -280,17 +275,15 @@ func (c *FilePanelController) RefreshKeepingSelection() error {
 	return nil
 }
 
-// IsVisible indicates if the file tree controller is currently initialized
 func (c *FilePanelController) IsVisible() bool {
 	return c != nil
 }
 
-// SetVisible hides or shows the File Panel (currently not used)
+// SetVisible satisfies Renderer. Pane visibility is managed by the layout.
 func (c *FilePanelController) SetVisible(visible bool) error {
 	return nil
 }
 
-// GetPrimitive returns graphicElement used by tview framework to render the UI interface
 func (c *FilePanelController) GraphicElement() GraphicElement {
 	return c.table
 }

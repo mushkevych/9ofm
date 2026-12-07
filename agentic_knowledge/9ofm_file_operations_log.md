@@ -35,3 +35,11 @@ The shared fixture creates two disposable panes and can leave the right pane emp
 - The Plan 9 AMD64 cross-build passed. The full commander, model, publisher, and registry test binaries passed on 9front AMD64 in QEMU.
 - Plan 9-only coverage includes a live 9P export whose loaded result is superseded before the UI installs it. Both panes retain their local paths until the next result installs. The canceled helper removes its mount and the posted service remains available. In the attached context, F2, F4, F5, F6, F7, and F8 show read-only errors by keyboard and footer click from either pane. Dismissing each error restores focus, and the exported marker and local fixture files retain their contents.
 - Terminal dispatch used a mock screen inside the native guest. The increment 3 serial F10 smoke remains the latest terminal restoration check. Graphical terminal behavior remains unchecked.
+
+## Increment 5 — Clean up comments and developer tooling
+
+Updated controller and file-tree view comments to describe their current behavior. The coverage script uses one `go test` invocation with repository-wide instrumentation, so calls from commander tests count toward controller coverage. Static analysis uses the Go toolchain to vet both the host and Plan 9 AMD64 packages. The Make build defaults to the Go environment's target and passes those target values explicitly to the compiler.
+
+- macOS ARM64 `go test ./...` and `make test-static-analysis` passed. `make test` reported 76.3% host statement coverage across the module, and the HTML option generated `.cover/cover.html`.
+- `make build` passed for the default macOS ARM64 target and explicit Plan 9 AMD64 and Linux AMD64 targets. `go version -m` confirmed that each binary's target matched its output directory. The full Plan 9 AMD64 package cross-build and all four documented test-binary cross-compiles passed.
+- The commander, model, publisher, and registry suites passed on 9front AMD64 in QEMU using the documented test flags. No new interactive terminal smoke run was performed.

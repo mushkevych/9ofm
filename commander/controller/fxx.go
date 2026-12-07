@@ -12,7 +12,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// FxxController defines the bottom UI row with F1-F12 functional keys, and related properties and functions
+// FxxController dispatches footer actions and manages their dialogs.
 type FxxController struct {
 	tviewApp       *tview.Application
 	pages          *tview.Pages
@@ -110,35 +110,31 @@ func (c *FxxController) Name() string {
 	return c.name
 }
 
-// SetFilePanels sets active and inactive File Panels
+// SetFilePanels sets the source and destination panes for file commands.
 func (c *FxxController) SetFilePanels(activeFilePanel, targetFilePanel *FilePanelController) {
 	c.sourceFilePanel = activeFilePanel
 	c.targetFilePanel = targetFilePanel
 }
 
-// Update refreshes the state objects for future rendering (currently does nothing).
 func (c *FxxController) Update() error {
 	return nil
 }
 
-// Render flushes the state objects to the screen.
 func (c *FxxController) Render() error {
 	log.Tracef("controller.Render() %s", c.Name())
 
 	return nil
 }
 
-// IsVisible indicates if the status controller pane is currently initialized.
 func (c *FxxController) IsVisible() bool {
 	return c != nil
 }
 
-// SetVisible is not used for Functional Rune Row
+// SetVisible satisfies Renderer. Footer visibility is managed by the layout.
 func (c *FxxController) SetVisible(visible bool) error {
 	return nil
 }
 
-// GetPrimitive returns graphicElement used by tview framework to render the UI interface
 func (c *FxxController) GraphicElement() GraphicElement {
 	return c.graphicElement
 }
@@ -221,7 +217,7 @@ func (c *FxxController) confirmFileOperation(formID string, modal *tview.Modal, 
 	c.showModalForm(formID, modal, focus)
 }
 
-// ignoreInput is used as a validator function
+// ignoreInput keeps the captured path in the Remove prompt read-only.
 func ignoreInput(text string, ch rune) bool {
 	return false
 }

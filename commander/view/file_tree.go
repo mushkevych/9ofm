@@ -2,26 +2,23 @@ package view
 
 import (
 	"fmt"
-	"github.com/mushkevych/9ofm/commander/system"
 	"strings"
 
 	"github.com/mushkevych/9ofm/commander/model"
+	"github.com/mushkevych/9ofm/commander/system"
 )
 
-// FileTreeViewModel is a wrapper around FileTreeModel
-// TODO: either remove in favour of FileTreeModel, or move more UI code into FileTreeView
+// FileTreeView holds a directory model and its diff visibility settings.
 type FileTreeView struct {
-	// Tree model that holds representation of the filesystem for given path
 	ModelTree *model.FileTreeModel
 
 	HiddenDiffTypes []bool
 }
 
-// NewFileTreeView creates a new view object attached the the global [tview] screen object.
+// NewFileTreeView initializes diff visibility from the configured defaults.
 func NewFileTreeView(tree *model.FileTreeModel) (treeViewModel *FileTreeView, err error) {
 	treeViewModel = new(FileTreeView)
 
-	// populate main fields
 	treeViewModel.ModelTree = tree
 	treeViewModel.HiddenDiffTypes = make([]bool, 4)
 
@@ -44,7 +41,7 @@ func NewFileTreeView(tree *model.FileTreeModel) (treeViewModel *FileTreeView, er
 	return treeViewModel, nil
 }
 
-// ToggleShowDiffType will show/hide the selected DiffType in the FileTree pane.
+// ToggleShowDiffType flips the hidden flag for the given diff type.
 func (v *FileTreeView) ToggleShowDiffType(diffType model.DiffType) {
 	v.HiddenDiffTypes[diffType] = !v.HiddenDiffTypes[diffType]
 }

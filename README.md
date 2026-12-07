@@ -113,3 +113,51 @@ for startup and cleanup details.
 See [Drawterm setup](agentic_knowledge/drawterm_setup.md) for the macOS connection.
 See [viewer and editor validation](agentic_knowledge/viewer_editor_validation.md) for tested
 terminal capabilities and outstanding runtime checks.
+
+## Development checks
+
+Run these commands from the repository root in a host shell.
+
+```sh
+make build
+go test ./...
+make test-static-analysis
+make test
+./scripts/test-coverage.sh --html
+GOOS=plan9 GOARCH=amd64 go build ./...
+make build GOOS=plan9 GOARCH=amd64
+```
+
+`make build` writes to `bin/<GOOS>/<GOARCH>/9ofm` and uses the Go
+environment's target by default. Static analysis runs `go vet` for the
+host and Plan 9 AMD64. Coverage writes `.cover/cover.out` for the host
+suite, including controller code exercised through commander tests.
+The HTML report is `.cover/cover.html`.
+
+Cross-compile the native test binaries on the host.
+
+```sh
+mkdir -p bin/plan9/amd64
+GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/commander.test ./commander
+GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/model.test ./commander/model
+GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/export.test ./cmd/9ofm-export
+GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/registry.test ./internal/exportregistry
+```
+
+Transfer the four binaries to a disposable directory on 9front AMD64.
+Run them there from `rc` so the namespace tests exercise native mounts,
+export helpers, and filesystem semantics.
+
+```rc
+chmod +x commander.test model.test export.test registry.test
+./commander.test -test.v -test.timeout 90s
+./model.test -test.v -test.timeout 90s
+./export.test -test.v -test.timeout 90s
+./registry.test -test.v -test.timeout 90s
+```
+
+Record host coverage and native test results separately in the
+[file operation safety log](agentic_knowledge/9ofm_file_operations_log.md).
+Use disposable fixtures for file mutation tests. The mock-terminal tests
+exercise key and mouse dispatch. A serial or graphical terminal smoke test
+exercises the terminal's own input and restoration behavior.
