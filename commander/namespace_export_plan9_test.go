@@ -1,14 +1,18 @@
 package commander
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/mushkevych/9ofm/commander/model"
+	"github.com/mushkevych/9ofm/internal/exportregistry"
 )
 
 func TestMain(m *testing.M) {
@@ -70,7 +74,11 @@ func TestNamespaceExportHelper(t *testing.T) {
 
 	open := func(name string) (*namespaceExport, error) {
 		t.Helper()
-		session, err := startNamespaceExport(name)
+		snapshot, err := exportregistry.InspectService(name)
+		if err != nil {
+			return nil, err
+		}
+		session, err := startNamespaceExport(name, snapshot)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,6 +98,10 @@ func TestNamespaceExportHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.Close()
+	waitForExportCleanup(t, first)
+	if _, err := os.Stat(service); err != nil {
+		t.Fatalf("closing a client removed its service: %v", err)
+	}
 	session := model.NewReadOnlyDirectorySession(second)
 	tree, err := session.ReadFileTree("/")
 	if err != nil {
@@ -116,5 +128,124 @@ func TestNamespaceExportHelper(t *testing.T) {
 	}
 	if _, err := second.ReadDir("."); err == nil {
 		t.Fatal("disconnected export remained readable")
+	}
+}
+
+func waitForExportCleanup(t *testing.T, export *namespaceExport) {
+	t.Helper()
+	select {
+	case <-export.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("namespace helper was not reaped")
+	}
+	if _, err := os.Stat(export.mount); !os.IsNotExist(err) {
+		t.Fatalf("namespace helper left its mount directory: %v", err)
+	}
+}
+
+func TestNamespaceExportStalledService(t *testing.T) {
+	service := fmt.Sprintf("/srv/9ofm-stalled-%d", os.Getpid())
+	post, err := os.OpenFile(service, os.O_CREATE|os.O_EXCL|os.O_WRONLY|exportregistry.RemoveOnClose, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer post.Close()
+	client, server, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	defer client.Close()
+	if _, err := fmt.Fprint(post, client.Fd()); err != nil {
+		t.Fatal(err)
+	}
+	expected, err := exportregistry.InspectService(service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := expected
+	changed.Qid.Path++
+	wrong, err := startNamespaceExport(service, changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wrong.Close()
+	if _, err := wrong.receive(); err == nil || !strings.Contains(err.Error(), "changed during attachment") {
+		t.Fatalf("mismatched service validation returned %v", err)
+	}
+
+	if err := os.Chmod(service, 0); err != nil {
+		t.Fatal(err)
+	}
+	deniedIdentity, err := exportregistry.InspectService(service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied, err := startNamespaceExport(service, deniedIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer denied.Close()
+	if _, err := denied.receive(); err == nil || !strings.Contains(strings.ToLower(err.Error()), "permission denied") {
+		t.Fatalf("denied service returned %v", err)
+	}
+	if err := os.Chmod(service, 0600); err != nil {
+		t.Fatal(err)
+	}
+	expected, err = exportregistry.InspectService(service)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name    string
+		timeout time.Duration
+		want    string
+	}{
+		{"timeout", 150 * time.Millisecond, "timed out"},
+		{"cancel", exportTimeout, "closed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			session, err := startNamespaceExport(service, expected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(session.Close)
+			session.timeout = test.timeout
+			if test.name == "cancel" {
+				ctx, cancel := context.WithCancel(context.Background())
+				t.Cleanup(cancel)
+				stop := context.AfterFunc(ctx, session.Close)
+				defer stop()
+				time.AfterFunc(150*time.Millisecond, cancel)
+			}
+			if _, err := session.receive(); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("stalled service returned %v, want %q", err, test.want)
+			}
+			waitForExportCleanup(t, session)
+			if err := inspectNamespaceService(service, expected); err != nil {
+				t.Fatalf("cleanup changed the posted service: %v", err)
+			}
+		})
+	}
+}
+
+func TestNamespaceContentRestrictions(t *testing.T) {
+	t.Setenv("9OFM_EXPORT_VIEW_PREFIX", "/docs")
+	for _, name := range []string{"outside", "docs-backup/text", "docs/nested/dev/keyboard", "docs/nested/event"} {
+		if _, err := readNamespaceFile(nil, name, 64); err == nil {
+			t.Errorf("restricted export path %q was readable", name)
+		}
+	}
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "docs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "text"), []byte("sample"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := readNamespaceFile(os.DirFS(root), "docs/text", 64)
+	if err != nil || string(data) != "sample" {
+		t.Fatalf("read allowed export path: %q, %v", data, err)
 	}
 }

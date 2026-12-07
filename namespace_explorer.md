@@ -86,7 +86,7 @@ Unavailable actions remain visibly disabled with an explanation; F7 must not run
 
 ## Increment scopes
 
-### Completed increments (1–10)
+### Completed increments (1–11)
 
 See [namespace_explorer_log.md](namespace_explorer_log.md) for implementation and validation records.
 
@@ -108,16 +108,11 @@ See [namespace_explorer_log.md](namespace_explorer_log.md) for implementation an
 
 10b. **Register and discover cooperative exports.** The helper registers its endpoint for the publisher lifetime. The Context Viewer offers discovered endpoints in the F4 prompt and labels PID claims as unverified.
 
-### Pending increments (11–12)
+11. **Validate and manage attachment lifetime.** The viewer checks selected processes, registered publisher metadata, and native service entries through attachment. Both panes switch only after loading successfully. Canceling or replacing a session closes its helper. The helper restricts explicit viewer reads of export contents.
+
+### Pending increment (12)
 
 Complete the following in order, with a separate commit per increment. Each increment should leave the application usable and independently testable. Keep unimplemented actions visibly unavailable rather than providing stub actions that appear to succeed.
-
-#### Increment 11 — Attachment validation and lifecycle
-
-- Strengthen revalidation at selection and attachment; distinguish verified session/publisher identity from operator-assigned PID and unverifiable target identity. Reject inconsistent metadata and do not claim identity proof the platform cannot supply.
-- Define export ownership, expiry, cleanup and cancellation; never delete services owned by another operator. Maintain atomic two-pane switching and prevent late results from replacing newer sessions.
-- Enforce read-only operations at the application/session layer and exporter. Review exposure of synthetic/device files: read-only is not synonymous with safe-to-read. Support path restrictions and avoid unsolicited reads of side-effecting files. Apply the same policy to any future file viewer/editor integration.
-- **Acceptance:** PID exit/reuse, mismatched metadata, stale/denied service, hung helper, cancellation, replaced session cleanup, failed second-pane load and blocked write operations. Verify current namespace and terminal remain unchanged.
 
 #### Increment 12 — Context navigation history and usability
 
@@ -170,6 +165,7 @@ A registration is a UTF-8 JSON object, at most 4096 bytes. Version 1 includes th
 | `version` | Format version, currently `1`. |
 | `endpoint` | Single-entry `/srv/name` path matching the registration filename. |
 | `publisher_pid`, `publisher_user` | Startup PID and service owner reported by the publisher. |
+| `publisher_qid` | Optional process directory Qid path, used to detect a replaced publisher PID. |
 | `target_pid` | Unverified claimed target PID. |
 | `root` | Absolute, cleaned path to the published directory in the publisher’s namespace. |
 | `created`, `lifetime` | RFC 3339 creation time and `"publisher"` lifetime. |
@@ -177,3 +173,11 @@ A registration is a UTF-8 JSON object, at most 4096 bytes. Version 1 includes th
 | `service_qid` | Numeric Qid path of the posted service, used to skip registrations for removed or replaced entries. |
 
 Discovery skips unreadable, malformed, or stale records. It checks owner-only permissions and compares the recorded service Qid and owner to native service metadata. These checks are used to select suggestions. The endpoint, root, read-only intent, and PID claims remain untrusted. Discovery does not mount the service or read the claimed root. Explicit attachment uses the existing isolated read-only session.
+
+### Attachment validation and lifetime
+
+When you choose a registration, its target PID claim must match the inspected process. Editing the endpoint returns to manual entry. The viewer still treats the PID association as unverified. It checks the selected process identity and the service entry before and after loading both panes. For a discovered endpoint, it also rereads the registration and checks the claimed publisher’s process directory against the native owner and recorded Qid. Older registrations without a publisher Qid can be checked for a live PID and matching owner. The kernel registry exposes service entry metadata. It does not attest which process posted the descriptor or which namespace the 9P server serves. The service entry checks around opening the posted transport are separate kernel operations.
+
+A registration expires when the publisher closes it, the claimed publisher can no longer be checked, or the service entry disappears or changes. The attachment helper owns its mount and private pipes. Closing the viewer during attachment, choosing Local, replacing a context, or exiting the application cancels the applicable helper. A stalled reply times out after 10 seconds. The viewer never removes the publisher’s registration or service. A failed attachment leaves both panes on their active context.
+
+The publisher uses `exportfs -R`. The attachment helper exposes directory listing, stat, and explicit F3 content reads. It caps each content read at 4 MiB and rejects known device, process, network and control paths, including nested occurrences. Set `9OFM_EXPORT_VIEW_PREFIX` to a clean absolute export path such as `/docs` to restrict F3 to that subtree. Plan 9 mounts can hide synthetic files under ordinary names. A publisher should expose only a subtree intended for browsing.

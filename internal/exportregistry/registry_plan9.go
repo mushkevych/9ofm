@@ -26,6 +26,7 @@ type Record struct {
 	Version       int       `json:"version"`
 	Endpoint      string    `json:"endpoint"`
 	PublisherPID  int       `json:"publisher_pid"`
+	PublisherQid  uint64    `json:"publisher_qid,omitempty"`
 	PublisherUser string    `json:"publisher_user"`
 	TargetPID     int       `json:"target_pid"`
 	Root          string    `json:"root"`
@@ -53,7 +54,7 @@ func Register(endpoint, root string, publisherPID, targetPID int) (*os.File, err
 }
 
 func register(dir, endpoint, root string, publisherPID, targetPID int) (*os.File, error) {
-	service, err := serviceInfo(endpoint)
+	service, err := serviceInfo(endpoint, true)
 	if err != nil {
 		return nil, err
 	}
@@ -62,6 +63,11 @@ func register(dir, endpoint, root string, publisherPID, targetPID int) (*os.File
 		TargetPID: targetPID, Root: root, Created: time.Now().UTC(), Lifetime: "publisher",
 		ReadOnly: true, ServiceQid: service.Qid.Path,
 	}
+	publisher, err := publisherInfo(publisherPID, service.Uid)
+	if err != nil {
+		return nil, err
+	}
+	record.PublisherQid = publisher.Qid.Path
 	data, err := json.Marshal(record)
 	if err != nil {
 		return nil, err
@@ -89,7 +95,48 @@ func (r Record) valid(name string) bool {
 		!r.Created.IsZero() && r.Lifetime == "publisher" && r.ReadOnly
 }
 
-func serviceInfo(endpoint string) (*syscall.Dir, error) {
+// Service identifies the native registry entry, not the 9P server behind it.
+type Service struct {
+	Device uint32
+	Qid    syscall.Qid
+	Owner  string
+	Mode   uint32
+}
+
+func InspectService(endpoint string) (Service, error) {
+	dir, err := serviceInfo(endpoint, false)
+	if err != nil {
+		return Service{}, err
+	}
+	return Service{Device: dir.Dev, Qid: dir.Qid, Owner: dir.Uid, Mode: dir.Mode}, nil
+}
+
+func publisherInfo(pid int, owner string) (*syscall.Dir, error) {
+	info, err := os.Stat(fmt.Sprintf("/proc/%d", pid))
+	if err != nil {
+		return nil, fmt.Errorf("publisher PID %d: %w", pid, err)
+	}
+	dir := info.Sys().(*syscall.Dir)
+	if dir.Type != 'p' || !info.IsDir() || dir.Uid != owner {
+		return nil, fmt.Errorf("publisher PID %d does not match service owner", pid)
+	}
+	return dir, nil
+}
+
+func Validate(record Record, service Service) error {
+	name := filepath.Base(record.Endpoint)
+	entry, err := os.Stat(filepath.Join(directory, prefix+name))
+	if err != nil {
+		return fmt.Errorf("recheck export registration: %w", err)
+	}
+	current, ok := readRecord(directory, fs.FileInfoToDirEntry(entry), name)
+	if !ok || current != record || service.Owner != record.PublisherUser || service.Qid.Path != record.ServiceQid {
+		return fmt.Errorf("export registration changed or is unavailable")
+	}
+	return nil
+}
+
+func serviceInfo(endpoint string, ownerOnly bool) (*syscall.Dir, error) {
 	if !ServicePath(endpoint) {
 		return nil, fmt.Errorf("invalid service path")
 	}
@@ -98,8 +145,8 @@ func serviceInfo(endpoint string) (*syscall.Dir, error) {
 		return nil, err
 	}
 	dir := info.Sys().(*syscall.Dir)
-	if dir.Type != 's' || info.IsDir() || info.Mode().Perm() != 0600 {
-		return nil, fmt.Errorf("expected an owner-only Plan 9 service at %s", endpoint)
+	if dir.Type != 's' || info.IsDir() || (ownerOnly && info.Mode().Perm() != 0600) {
+		return nil, fmt.Errorf("unexpected Plan 9 service metadata at %s", endpoint)
 	}
 	return dir, nil
 }
@@ -153,7 +200,11 @@ func readRecord(dir string, entry fs.DirEntry, name string) (Record, bool) {
 		json.Unmarshal(data, &record) != nil || !record.valid(name) {
 		return record, false
 	}
-	service, err := serviceInfo(record.Endpoint)
-	return record, err == nil && service.Qid.Path == record.ServiceQid &&
-		service.Uid == record.PublisherUser && opened.Sys().(*syscall.Dir).Uid == service.Uid
+	service, err := serviceInfo(record.Endpoint, true)
+	if err != nil || service.Qid.Path != record.ServiceQid || service.Uid != record.PublisherUser ||
+		opened.Sys().(*syscall.Dir).Uid != service.Uid {
+		return record, false
+	}
+	publisher, err := publisherInfo(record.PublisherPID, service.Uid)
+	return record, err == nil && (record.PublisherQid == 0 || record.PublisherQid == publisher.Qid.Path)
 }

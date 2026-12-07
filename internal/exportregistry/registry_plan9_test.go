@@ -13,7 +13,8 @@ import (
 
 func TestDiscoverRegistrations(t *testing.T) {
 	directory := t.TempDir()
-	name := fmt.Sprintf("9ofm-registry-test-%d", os.Getpid())
+	pid := os.Getpid()
+	name := fmt.Sprintf("9ofm-registry-test-%d", pid)
 	endpoint := "/srv/" + name
 	post := func() *os.File {
 		t.Helper()
@@ -34,7 +35,7 @@ func TestDiscoverRegistrations(t *testing.T) {
 		return service
 	}
 	service := post()
-	registration, err := register(directory, endpoint, "/first root", 101, 123)
+	registration, err := register(directory, endpoint, "/first root", pid, 123)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestDiscoverRegistrations(t *testing.T) {
 		}
 	}
 	assertCount(1)
-	if _, err := register(directory, endpoint, "/other", 101, 456); !errors.Is(err, fs.ErrExist) {
+	if _, err := register(directory, endpoint, "/other", pid, 456); !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("duplicate registration = %v", err)
 	}
 	assertCount(1)
@@ -84,6 +85,22 @@ func TestDiscoverRegistrations(t *testing.T) {
 		}
 		assertCount(0)
 	}
+	for _, change := range []func(*Record){
+		func(r *Record) { r.PublisherQid++ },
+		func(r *Record) { r.PublisherUser += "-other" },
+		func(r *Record) { r.ReadOnly = false },
+	} {
+		record := original
+		change(&record)
+		payload, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+		assertCount(0)
+	}
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +120,7 @@ func TestDiscoverRegistrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(directory, 0700)
-	if _, err := register(directory, endpoint, "/first", 101, 123); !errors.Is(err, fs.ErrPermission) {
+	if _, err := register(directory, endpoint, "/first", pid, 123); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("denied registration = %v", err)
 	}
 }

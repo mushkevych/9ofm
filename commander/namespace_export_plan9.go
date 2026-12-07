@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -45,16 +46,19 @@ func (m exportMetadata) ModTime() time.Time { return time.Unix(int64(m.Dir.Mtime
 func (m exportMetadata) Sys() any           { return &m.Dir }
 
 type namespaceExport struct {
-	cmd       *exec.Cmd
-	in        *json.Encoder
-	out       *json.Decoder
-	mount     string
-	closeOnce sync.Once
-	closed    chan struct{}
-	onFailure func(error)
+	cmd          *exec.Cmd
+	in           *json.Encoder
+	out          *json.Decoder
+	mount        string
+	closeOnce    sync.Once
+	closed       chan struct{}
+	done         chan struct{}
+	exchangeGate chan struct{}
+	timeout      time.Duration
+	onFailure    func(error)
 }
 
-func startNamespaceExport(service string) (*namespaceExport, error) {
+func startNamespaceExport(service string, expected exportregistry.Service) (*namespaceExport, error) {
 	if !exportregistry.ServicePath(service) {
 		return nil, fmt.Errorf("enter a service path of the form /srv/name")
 	}
@@ -66,7 +70,12 @@ func startNamespaceExport(service string) (*namespaceExport, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(executable, namespaceHelperArg, service, mount)
+	identity, err := json.Marshal(expected)
+	if err != nil {
+		_ = os.Remove(mount)
+		return nil, err
+	}
+	cmd := exec.Command(executable, namespaceHelperArg, service, mount, string(identity))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Rfork: syscall.RFNAMEG | syscall.RFNOTEG}
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -85,7 +94,7 @@ func startNamespaceExport(service string) (*namespaceExport, error) {
 		os.Remove(mount)
 		return nil, err
 	}
-	return &namespaceExport{cmd: cmd, in: json.NewEncoder(in), out: json.NewDecoder(out), mount: mount, closed: make(chan struct{})}, nil
+	return &namespaceExport{cmd: cmd, in: json.NewEncoder(in), out: json.NewDecoder(out), mount: mount, closed: make(chan struct{}), done: make(chan struct{}), exchangeGate: make(chan struct{}, 1), timeout: exportTimeout}, nil
 }
 
 func killNamespaceGroup(process *os.Process) {
@@ -102,9 +111,12 @@ func killNamespaceGroup(process *os.Process) {
 func (e *namespaceExport) Close() {
 	e.closeOnce.Do(func() {
 		close(e.closed)
-		killNamespaceGroup(e.cmd.Process)
-		_ = os.Remove(e.mount)
-		go func() { _ = e.cmd.Wait() }()
+		go func() {
+			defer close(e.done)
+			killNamespaceGroup(e.cmd.Process)
+			_ = e.cmd.Wait()
+			_ = os.Remove(e.mount)
+		}()
 	})
 }
 
@@ -115,6 +127,12 @@ func (e *namespaceExport) exchange(request *exportRequest) (exportReply, error) 
 		reply exportReply
 		err   error
 	}
+	select {
+	case <-e.closed:
+		return exportReply{}, errors.New("9P export is closed")
+	case e.exchangeGate <- struct{}{}:
+	}
+	defer func() { <-e.exchangeGate }()
 	select {
 	case <-e.closed:
 		return exportReply{}, errors.New("9P export is closed")
@@ -132,10 +150,15 @@ func (e *namespaceExport) exchange(request *exportRequest) (exportReply, error) 
 		replies <- r
 	}()
 
-	timer := time.NewTimer(exportTimeout)
+	timer := time.NewTimer(e.timeout)
 	defer timer.Stop()
 	select {
 	case r := <-replies:
+		select {
+		case <-e.closed:
+			return exportReply{}, errors.New("9P export is closed")
+		default:
+		}
 		if r.err != nil {
 			e.Close()
 			return r.reply, fmt.Errorf("9P export disconnected: %w", r.err)
@@ -165,6 +188,9 @@ func (e *namespaceExport) request(name string, list bool) ([]exportMetadata, err
 }
 
 func (e *namespaceExport) ReadViewerFile(name string, limit int64) ([]byte, error) {
+	if err := checkExportViewerLimit(limit); err != nil {
+		return nil, err
+	}
 	reply, err := e.exchange(&exportRequest{Path: name, ReadLimit: limit})
 	return reply.Data, err
 }
@@ -196,18 +222,46 @@ func (e *namespaceExport) ReadDir(name string) ([]fs.DirEntry, error) {
 	return result, nil
 }
 
+func inspectNamespaceService(endpoint string, expected exportregistry.Service) error {
+	current, err := exportregistry.InspectService(endpoint)
+	if err != nil {
+		return err
+	}
+	if current != expected {
+		return fmt.Errorf("service %s changed during attachment", endpoint)
+	}
+	return nil
+}
+
+func mountNamespaceService(endpoint, mount string, expected exportregistry.Service) error {
+	if err := inspectNamespaceService(endpoint, expected); err != nil {
+		return err
+	}
+	fd, err := syscall.Open(endpoint, syscall.O_RDWR|syscall.O_CLOEXEC)
+	if err != nil {
+		return err
+	}
+	// Opening /srv returns the posted transport, whose stat does not identify
+	// the registry entry. Recheck the entry before handing the transport to mount.
+	err = inspectNamespaceService(endpoint, expected)
+	if err == nil {
+		err = syscall.Mount(fd, -1, mount, syscall.MREPL, "")
+	}
+	if err != nil {
+		_ = syscall.Close(fd)
+	}
+	return err
+}
+
 func RunNamespaceHelper(args []string) bool {
-	if len(args) != 3 || args[0] != namespaceHelperArg || !exportregistry.ServicePath(args[1]) {
+	if len(args) != 4 || args[0] != namespaceHelperArg || !exportregistry.ServicePath(args[1]) {
 		return false
 	}
 	encoder := json.NewEncoder(os.Stdout)
-	fd, err := syscall.Open(args[1], syscall.O_RDWR)
+	var expected exportregistry.Service
+	err := json.Unmarshal([]byte(args[3]), &expected)
 	if err == nil {
-		// Mount consumes the service descriptor on success.
-		err = syscall.Mount(fd, -1, args[2], syscall.MREPL, "")
-		if err != nil {
-			_ = syscall.Close(fd)
-		}
+		err = mountNamespaceService(args[1], args[2], expected)
 	}
 	if err != nil {
 		_ = encoder.Encode(exportReply{Error: fmt.Sprintf("mount %s: %v", args[1], err)})
@@ -215,6 +269,43 @@ func RunNamespaceHelper(args []string) bool {
 	}
 	serveNamespaceExport(os.DirFS(args[2]), os.Stdin, encoder)
 	return true
+}
+
+func readNamespaceFile(root fs.FS, name string, limit int64) ([]byte, error) {
+	prefix := os.Getenv("9OFM_EXPORT_VIEW_PREFIX")
+	if prefix != "" && prefix != "/" {
+		relative, absolute := strings.CutPrefix(prefix, "/")
+		if !absolute || relative == "." || !fs.ValidPath(relative) {
+			return nil, errors.New("9OFM_EXPORT_VIEW_PREFIX must be a clean absolute export path")
+		}
+		if name != relative && !strings.HasPrefix(name, relative+"/") {
+			return nil, fmt.Errorf("export file contents are restricted to %s", prefix)
+		}
+	}
+	for component := range strings.SplitSeq(name, "/") {
+		switch component {
+		case "dev", "proc", "net", "net.alt", "srv", "env", "fd", "ctl", "cons", "consctl", "wctl", "event":
+			return nil, fmt.Errorf("viewing export contents through %q is disabled", component)
+		}
+	}
+	if err := checkExportViewerLimit(limit); err != nil {
+		return nil, err
+	}
+	info, err := fs.Stat(root, name)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&(fs.ModeAppend|fs.ModeExclusive|fs.ModeTemporary) != 0 {
+		return nil, errors.New("special export files cannot be opened")
+	}
+	return model.ReadViewerFile(root, name, limit)
+}
+
+func checkExportViewerLimit(limit int64) error {
+	if limit <= 0 || limit > model.DefaultViewerLimit {
+		return fmt.Errorf("export viewer limit must be between 1 and %d bytes", model.DefaultViewerLimit)
+	}
+	return nil
 }
 
 func serveNamespaceExport(root fs.FS, input io.Reader, output *json.Encoder) {
@@ -229,9 +320,12 @@ func serveNamespaceExport(root fs.FS, input io.Reader, output *json.Encoder) {
 		}
 		var reply exportReply
 		var err error
-		if request.ReadLimit != 0 {
-			reply.Data, err = model.ReadViewerFile(root, request.Path, request.ReadLimit)
-		} else {
+		switch {
+		case !fs.ValidPath(request.Path) || (request.List && request.ReadLimit != 0):
+			err = errors.New("invalid export request")
+		case request.ReadLimit != 0:
+			reply.Data, err = readNamespaceFile(root, request.Path, request.ReadLimit)
+		default:
 			reply.Entries, err = exportDirectory(root, request)
 		}
 		if err != nil {

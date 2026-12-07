@@ -62,3 +62,14 @@ The publisher records its startup PID, service owner, claimed target PID, export
 - On 9front AMD64 in QEMU, the registry and publisher suites passed. They covered two simultaneous exports with distinct roots, absent and replaced services, malformed and oversized records, collisions, read and write permission denial, and cleanup of services and registrations. The existing read-only export probe and the full commander suite passed.
 - The 9front serial smoke test discovered both publishers, selected each registration and confirmed with F4, restored the local panes, and attached to a manually entered `srvfs -R` endpoint. Interrupting the publishers removed both registrations and services. The default publisher PID matched the PID reported by rc.
 - Ctrl+L during process-list loading and the serial F10 Quit deadlock remain open. Graphical Rio, Drawterm, and `vt` were unverified.
+
+## Increment 11 · December 7, 2026
+
+Attachment checks the selected process and the native service entry before mounting and after both pane views load. The isolated helper also checks the service entry around opening its posted transport. For a discovered endpoint, the app rereads the registration, checks the claimed publisher’s live process directory and owner, and requires the target PID claim to match the inspected PID. The registration’s new optional publisher Qid detects replacement of that process directory. Ownership of the actual 9P server and the selected PID’s relationship to the exported tree remain unverified.
+
+The UI takes ownership of a candidate helper only when its queued context switch runs. Canceling a pending request or replacing a session closes its helper and reaps its mount without modifying the service entry. The publisher continues to use native read-only export. Explicit F3 reads stay within the helper’s byte limit and path policy, including the optional content prefix.
+
+- macOS ARM64 tests, build, and version command passed. The Plan 9 AMD64 application, publisher, and test binaries cross-built.
+- Native 9front AMD64 registry, publisher, commander, and read-only probe tests passed. Coverage included PID exit and reuse detection, inconsistent metadata, missing and denied services, timed-out and canceled helpers, client cleanup with the owner’s service still posted, second-pane load failure, denied mutations, and restricted content paths.
+- A 9front serial smoke test attached to two discovered exports in succession, returned to Local with one Ctrl+L issued during process-list loading, and attached to a manually entered endpoint. Ctrl+C restored the shell, and interrupting the publishers removed their registrations and services.
+- Serial F10 Quit and graphical Rio, Drawterm, and `vt` were unverified for this increment.

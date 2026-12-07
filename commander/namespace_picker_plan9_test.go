@@ -177,8 +177,8 @@ func TestNamespacePickerActionsAndScrolling(t *testing.T) {
 	if !picker.confirming || ui.GetFocus() != picker.service {
 		t.Fatal("narrow footer Attach did not open the confirmation")
 	}
-	picker.showExports([]exportregistry.Record{{Endpoint: "/srv/registered", TargetPID: 42, Root: "/registered-root"}}, nil)
-	if item := picker.exports.GetItem(0); !strings.Contains(item.GetSecondaryText(), "PID 42 unverified") {
+	picker.showExports([]exportregistry.Record{{Endpoint: "/srv/registered", TargetPID: 2, Root: "/registered-root"}}, nil)
+	if item := picker.exports.GetItem(0); !strings.Contains(item.GetSecondaryText(), "PID 2 unverified") {
 		t.Fatal("registered PID claim lacks an unverified label")
 	}
 	key(tcell.KeyTab)

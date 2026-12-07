@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	tview "codeberg.org/tslocum/cview"
@@ -14,12 +15,13 @@ import (
 )
 
 type namespaceExplorer struct {
-	app       *Application
-	header    *tview.Button
-	picker    *namespacePicker
-	active    *namespaceExport
-	local     [2]string
-	readError error
+	app          *Application
+	header       *tview.Button
+	picker       *namespacePicker
+	active       *namespaceExport
+	local        [2]string
+	readError    error
+	activeDetail string
 }
 
 const (
@@ -55,6 +57,7 @@ type namespacePicker struct {
 	exports         *tview.List
 	cancelDiscovery context.CancelFunc
 	service         *tview.InputField
+	registration    *exportregistry.Record
 	actions         []*tview.Button
 	confirming      bool
 	status          *tview.TextView
@@ -213,6 +216,7 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 	picker.service = tview.NewInputField()
 	picker.service.SetLabel("Read-only export ")
 	picker.service.SetPlaceholder("/srv/name")
+	picker.service.SetChangedFunc(func(string) { picker.registration = nil })
 	picker.service.SetVisible(false)
 	picker.service.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
 		if !picker.confirming {
@@ -223,6 +227,8 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 	picker.status = tview.NewTextView()
 	if e.readError != nil {
 		picker.status.SetText(e.readError.Error())
+	} else if e.active != nil {
+		picker.status.SetText(e.activeDetail)
 	}
 
 	picker.exports = tview.NewList()
@@ -343,7 +349,9 @@ func (p *namespacePicker) refresh(inspect bool) {
 				return
 			}
 			p.processes = processes
-			p.status.SetText("")
+			if p.explorer.active != nil && p.explorer.readError == nil {
+				p.status.SetText(p.explorer.activeDetail)
+			}
 			p.refreshGroups()
 			if inspect {
 				p.inspectSelected(true, p.comparing)
@@ -546,6 +554,7 @@ func (p *namespacePicker) stopLoad() {
 func (p *namespacePicker) dismissAttach() {
 	if p.confirming {
 		p.confirming = false
+		p.registration = nil
 		p.cancelDiscovery()
 		p.body.RemoveItem(p.exports)
 		p.body.AddItem(p.details, 0, 2, false)
@@ -576,13 +585,14 @@ func (p *namespacePicker) attachAction() {
 		p.status.SetText("Enter a read-only service path of the form /srv/name.")
 		return
 	}
+	registration := p.registration
 	p.dismissAttach()
 	p.stopLoad()
 	ctx, cancel := context.WithCancel(p.ctx)
 	p.cancelLoad = cancel
 	identity := *p.selected
 	p.status.SetText("Opening " + service + "…")
-	go p.openExport(ctx, identity, service)
+	go p.openExport(ctx, identity, service, registration)
 }
 
 func (p *namespacePicker) discoverExports() {
@@ -613,7 +623,7 @@ func (p *namespacePicker) showExports(records []exportregistry.Record, err error
 	for _, record := range records {
 		item := tview.NewListItem(tview.Escape(record.Endpoint))
 		item.SetSecondaryText(tview.Escape(fmt.Sprintf("PID %d unverified · %s", record.TargetPID, record.Root)))
-		item.SetReference(record.Endpoint)
+		item.SetReference(record)
 		p.exports.AddItem(item)
 	}
 }
@@ -622,41 +632,77 @@ func (p *namespacePicker) chooseExport(item *tview.ListItem) {
 	if item == nil {
 		return
 	}
-	if endpoint, ok := item.GetReference().(string); ok {
-		p.service.SetText(endpoint)
-		p.explorer.app.tviewApp.SetFocus(p.service)
+	record, ok := item.GetReference().(exportregistry.Record)
+	if !ok {
+		return
 	}
+	if p.selected == nil || strconv.Itoa(record.TargetPID) != p.selected.pid {
+		p.status.SetText(fmt.Sprintf("Registration claims PID %d. Select that PID or enter the endpoint manually.", record.TargetPID))
+		return
+	}
+	p.service.SetText(record.Endpoint)
+	p.registration = &record
+	p.status.SetText("Registered publisher will be checked. Target PID claim unverified.")
+	p.explorer.app.tviewApp.SetFocus(p.service)
 }
 
-func (p *namespacePicker) openExport(ctx context.Context, process processIdentity, service string) {
+func validateNamespaceAttachment(process processIdentity, endpoint string, expected exportregistry.Service, registration *exportregistry.Record) error {
 	if err := process.validate(); err != nil {
+		return err
+	}
+	if err := inspectNamespaceService(endpoint, expected); err != nil {
+		return err
+	}
+	if registration != nil {
+		if registration.Endpoint != endpoint || strconv.Itoa(registration.TargetPID) != process.pid {
+			return fmt.Errorf("registration does not match the selected endpoint and PID")
+		}
+		return exportregistry.Validate(*registration, expected)
+	}
+	return nil
+}
+
+func (p *namespacePicker) openExport(ctx context.Context, process processIdentity, service string, registration *exportregistry.Record) {
+	expected, err := exportregistry.InspectService(service)
+	if err == nil {
+		err = validateNamespaceAttachment(process, service, expected, registration)
+	}
+	if err != nil {
 		p.showError(ctx, err)
 		return
 	}
-	export, err := startNamespaceExport(service)
+	if ctx.Err() != nil {
+		return
+	}
+	export, err := startNamespaceExport(service, expected)
 	if err != nil {
 		p.showError(ctx, err)
 		return
 	}
 	stop := context.AfterFunc(ctx, export.Close)
-	_, err = export.receive()
-	if err != nil {
-		stop()
-		export.Close()
+	workerOwnsExport := true
+	defer func() {
+		if workerOwnsExport {
+			stop()
+			export.Close()
+		}
+	}()
+	if _, err := export.receive(); err != nil {
 		p.showError(ctx, err)
 		return
 	}
 	filesystem := model.NewReadOnlyDirectorySession(export)
 	views, err := loadPaneViews(filesystem, "/", "/")
 	if err == nil {
-		err = process.validate()
+		err = validateNamespaceAttachment(process, service, expected, registration)
 	}
 	if err != nil {
-		stop()
-		export.Close()
 		p.showError(ctx, err)
 		return
 	}
+	// QueueUpdate does not wait for the UI. Keep cancellation armed until
+	// the queued update takes ownership of the helper.
+	workerOwnsExport = false
 	p.update(ctx, func() {
 		if !stop() {
 			return
@@ -667,27 +713,39 @@ func (p *namespacePicker) openExport(ctx context.Context, process processIdentit
 			e.local = [2]string{e.app.AlphaPanel.GetPwd(), e.app.BetaPanel.GetPwd()}
 		}
 		e.active, e.readError = export, nil
+		e.activeDetail = fmt.Sprintf("Service owner %s checked against /srv. Operator-associated PID %s unverified.", expected.Owner, process.pid)
+		if registration != nil {
+			e.activeDetail = fmt.Sprintf("Service owner %s checked. Publisher claim matches live PID %d. Target PID %s unverified.", expected.Owner, registration.PublisherPID, process.pid)
+		}
 		header := "Namespace: PID " + process.pid + " (read-only, unverified)"
 		e.header.SetLabel(header + "  [Ctrl+N]")
 		export.onFailure = func(err error) {
+			if e.active != export {
+				return
+			}
 			e.readError = err
 			e.header.SetLabel(header + " — read error  [Ctrl+N]")
 		}
 		e.app.installFilesystem(filesystem, views)
 		e.closePicker()
 		if old != nil {
-			go old.Close()
+			old.Close()
 		}
 	})
 }
 
 func (p *namespacePicker) returnLocal() {
 	e := p.explorer
+	p.stopLoad()
 	if e.active == nil {
 		p.status.SetText("The local namespace is already active.")
 		return
 	}
-	p.stopLoad()
+	if p.scanning {
+		p.cancelScan()
+		p.scanning = false
+		p.updateProcessCount()
+	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	p.cancelLoad = cancel
 	paths := e.local
@@ -705,7 +763,7 @@ func (p *namespacePicker) returnLocal() {
 			e.app.installFilesystem(local, views)
 			e.header.SetLabel("Namespace: current  [Ctrl+N]")
 			e.closePicker()
-			go old.Close()
+			old.Close()
 		})
 	}()
 }

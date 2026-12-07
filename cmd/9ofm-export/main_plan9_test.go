@@ -85,10 +85,23 @@ func TestPublishReadOnlyExports(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, endpoint := range endpoints {
-		if !slices.ContainsFunc(records, func(r exportregistry.Record) bool {
+		index := slices.IndexFunc(records, func(r exportregistry.Record) bool {
 			return r.Endpoint == endpoint && r.Root == roots[i] && r.PublisherPID == publisherPID && r.TargetPID == publisherPID
-		}) {
+		})
+		if index < 0 {
 			t.Fatalf("missing discovery for %s at %s: %+v", endpoint, roots[i], records)
+		}
+		identity, err := exportregistry.InspectService(endpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record := records[index]
+		if err := exportregistry.Validate(record, identity); err != nil {
+			t.Fatal(err)
+		}
+		record.Root = "/different-root"
+		if err := exportregistry.Validate(record, identity); err == nil {
+			t.Fatal("changed registration metadata was accepted")
 		}
 		mount := mounts[i]
 		file, err := os.OpenFile(endpoint, os.O_RDWR, 0)
