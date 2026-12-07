@@ -9,7 +9,6 @@ import (
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
-	"github.com/mushkevych/9ofm/commander/system"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -19,6 +18,9 @@ type FxxController struct {
 	pages          *tview.Pages
 	name           string
 	graphicElement GraphicElement
+	actions        map[tcell.Key]func() error
+	modalPage      string
+	restoreFocus   tview.Primitive
 
 	sourceFilePanel *FilePanelController
 	targetFilePanel *FilePanelController
@@ -26,86 +28,77 @@ type FxxController struct {
 	openEditor      func()
 }
 
-// NewFxxController creates a new controller object attached the the global [tview] screen object.
-func NewFxxController(tviewApp *tview.Application, pages *tview.Pages) (controller *FxxController) {
-	controller = new(FxxController)
-
-	// populate main fields
-	controller.tviewApp = tviewApp
-	controller.pages = pages
-	controller.name = "bottom_row"
-
-	// create tview graphicElement
-	buttonHeight := 3 // number of rows
-	buttonWidth := 10 // number of chars
-
-	buttonFactory := func(label string, handler func()) *tview.Button {
-		button := tview.NewButton(label)
-		button.SetSelectedFunc(handler)
-		button.SetBorder(false)
-		button.SetRect(0, 0, buttonWidth, buttonHeight)
-		return button
-	}
-
-	buttonF2 := buttonFactory("F2: RENAME", nil)
-	buttonF3 := buttonFactory("F3: VIEW", func() {
-		if controller.openViewer != nil {
-			controller.openViewer()
-		}
-	})
-	buttonF4 := buttonFactory("F4: EDIT", func() {
-		if controller.openEditor != nil {
-			controller.openEditor()
-		}
-	})
-	buttonF5 := buttonFactory("F5: COPY", func() {
-		if err := controller.F5(); err != nil {
-			system.MessageBus.Error(err.Error())
-		}
-	})
-	buttonF6 := buttonFactory("F6: MOVE", func() { _ = controller.F6 })
-	buttonF7 := buttonFactory("F7: MKDIR", func() { _ = controller.F7 })
-	buttonF8 := buttonFactory("F8: RM", func() { _ = controller.F8 })
-	buttonF9 := buttonFactory("F9: TERM", nil)
-	buttonF10 := buttonFactory("F10: EXIT", func() { _ = controller.F10 })
-
+func NewFxxController(app *tview.Application, pages *tview.Pages) *FxxController {
+	c := &FxxController{tviewApp: app, pages: pages, name: "bottom_row"}
 	flex := tview.NewFlex()
-	flex.SetDirection(tview.FlexColumn)
-	flex.AddItem(buttonF2, 0, 1, false)
-	flex.AddItem(buttonF3, 0, 1, false)
-	flex.AddItem(buttonF4, 0, 1, false)
-	flex.AddItem(buttonF5, 0, 1, false)
-	flex.AddItem(buttonF6, 0, 1, false)
-	flex.AddItem(buttonF7, 0, 1, false)
-	flex.AddItem(buttonF8, 0, 1, false)
-	flex.AddItem(buttonF9, 0, 1, false)
-	flex.AddItem(buttonF10, 0, 1, false)
-	controller.graphicElement = flex
-
-	controller.graphicElement.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		var err error
-		switch event.Key() {
-		case tcell.KeyF2:
-			err = controller.F2()
-		case tcell.KeyF5:
-			err = controller.F5()
-		case tcell.KeyF6:
-			err = controller.F6()
-		case tcell.KeyF7:
-			err = controller.F7()
-		case tcell.KeyF8:
-			err = controller.F8()
-		case tcell.KeyF10:
-			err = controller.F10()
+	c.actions = make(map[tcell.Key]func() error)
+	for _, action := range []struct {
+		key   tcell.Key
+		label string
+		run   func() error
+	}{
+		{tcell.KeyF2, "F2: RENAME", c.F2},
+		{tcell.KeyF3, "F3: VIEW", c.viewFile},
+		{tcell.KeyF4, "F4: EDIT", c.editFile},
+		{tcell.KeyF5, "F5: COPY", c.F5},
+		{tcell.KeyF6, "F6: MOVE", c.F6},
+		{tcell.KeyF7, "F7: MKDIR", c.F7},
+		{tcell.KeyF8, "F8: RM", c.F8},
+		{tcell.KeyF9, "F9: OFF", nil},
+		{tcell.KeyF10, "F10: EXIT", c.F10},
+	} {
+		if action.run == nil {
+			label := tview.NewTextView()
+			label.SetText(action.label)
+			label.SetTextAlign(tview.AlignCenter)
+			label.SetTextColor(tcell.ColorGray)
+			flex.AddItem(label, 0, 1, false)
+			continue
 		}
+		c.actions[action.key] = action.run
+		button := tview.NewButton(action.label)
+		button.SetSelectedFunc(func() { c.HandleKey(action.key) })
+		flex.AddItem(button, 0, 1, false)
+	}
+	c.graphicElement = flex
+	return c
+}
 
-		if err != nil {
-			system.MessageBus.Error(err.Error())
+func (c *FxxController) viewFile() error {
+	if c.openViewer != nil {
+		c.openViewer()
+	}
+	return nil
+}
+
+func (c *FxxController) editFile() error {
+	if c.openEditor != nil {
+		c.openEditor()
+	}
+	return nil
+}
+
+// HandleKey routes footer shortcuts and guards an open file-operation dialog.
+func (c *FxxController) HandleKey(key tcell.Key) bool {
+	if c.modalPage != "" {
+		switch key {
+		case tcell.KeyEscape:
+			c.closeModal()
+			return true
+		case tcell.KeyCtrlC:
+			return true
+		default:
+			return key >= tcell.KeyF1 && key <= tcell.KeyF12
 		}
-		return event
-	})
-
-	return controller
+	}
+	run := c.actions[key]
+	if run == nil {
+		return false
+	}
+	if err := run(); err != nil {
+		c.showError(err, c.paneFocus())
+	}
+	return true
 }
 
 func (c *FxxController) SetFileActions(view, edit func()) {
@@ -148,17 +141,6 @@ func (c *FxxController) SetVisible(visible bool) error {
 // GetPrimitive returns graphicElement used by tview framework to render the UI interface
 func (c *FxxController) GraphicElement() GraphicElement {
 	return c.graphicElement
-}
-
-// *** F1-F12 Functions ***
-// quit is the tview callback invoked when the user hits Ctrl+C
-func (c *FxxController) exit() error {
-	c.tviewApp.Stop()
-	return nil
-}
-
-func (c *FxxController) dummy() error {
-	return nil
 }
 
 type fileOperation struct {
@@ -221,23 +203,22 @@ func (op fileOperation) validate() error {
 }
 
 func (c *FxxController) confirmFileOperation(formID string, modal *tview.Modal, op fileOperation, apply func() error) {
+	focus := op.source.GraphicElement()
 	modal.AddButtons([]string{"OK", "Cancel"})
 	modal.SetDoneFunc(func(_ int, label string) {
-		switch label {
-		case "OK":
-			err := op.validate()
-			if err == nil {
-				err = apply()
-			}
-			if err != nil {
-				system.MessageBus.Error(err.Error())
-			}
-			c.hideModalForm(formID, op.source)
-		case "Cancel":
-			c.hideModalForm(formID, op.source)
+		c.closeModal()
+		if label != "OK" {
+			return
+		}
+		err := op.validate()
+		if err == nil {
+			err = apply()
+		}
+		if err != nil {
+			c.showError(err, focus)
 		}
 	})
-	c.showModalForm(formID, modal)
+	c.showModalForm(formID, modal, focus)
 }
 
 // ignoreInput is used as a validator function
@@ -366,32 +347,44 @@ func (c *FxxController) F8() error {
 }
 
 func (c *FxxController) F10() error {
-	modalWindow := tview.NewModal()
-	modalWindow.SetText("Do you want to quit the application?")
-	modalWindow.AddButtons([]string{"Quit", "Cancel"})
-	modalWindow.SetDoneFunc(func(buttonIndex int, buttonLabel string) {
-		if buttonLabel == "Quit" {
-			_ = c.exit()
+	modal := tview.NewModal()
+	modal.SetText("Do you want to quit the application?")
+	modal.AddButtons([]string{"Quit", "Cancel"})
+	modal.SetDoneFunc(func(_ int, label string) {
+		c.closeModal()
+		if label == "Quit" {
+			c.tviewApp.Stop()
 		}
 	})
-
-	// Display and focus the dialog
-	c.tviewApp.SetRoot(modalWindow, false)
-
+	c.showModalForm("formQuit", modal, c.paneFocus())
 	return nil
 }
 
-func (c *FxxController) hideModalForm(formId string, source *FilePanelController) {
-	c.pages.HidePage(formId)
-	c.pages.RemovePage(formId)
-	c.tviewApp.SetFocus(source.GraphicElement())
+func (c *FxxController) paneFocus() tview.Primitive {
+	if c.sourceFilePanel != nil {
+		return c.sourceFilePanel.GraphicElement()
+	}
+	return c.tviewApp.GetFocus()
 }
 
-func (c *FxxController) showModalForm(formId string, form tview.Primitive) {
-	c.pages.AddPage(
-		formId,
-		form,
-		false,
-		true,
-	)
+func (c *FxxController) showError(err error, focus tview.Primitive) {
+	modal := tview.NewModal()
+	modal.SetTitle("File operation")
+	modal.SetText(tview.Escape(err.Error()))
+	modal.AddButtons([]string{"OK"})
+	modal.SetDoneFunc(func(int, string) { c.closeModal() })
+	c.showModalForm("fileOperationError", modal, focus)
+}
+
+func (c *FxxController) closeModal() {
+	page, focus := c.modalPage, c.restoreFocus
+	c.modalPage, c.restoreFocus = "", nil
+	c.pages.RemovePage(page)
+	c.tviewApp.SetFocus(focus)
+}
+
+func (c *FxxController) showModalForm(formID string, form *tview.Modal, focus tview.Primitive) {
+	c.modalPage, c.restoreFocus = formID, focus
+	c.pages.AddPage(formID, form, true, true)
+	c.tviewApp.SetFocus(form)
 }

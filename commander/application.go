@@ -136,6 +136,12 @@ func (app *Application) buildLayout() error {
 	// bottom row with F1-F12 buttons
 	app.flexLayout.AddItem(app.BottomRow.GraphicElement(), 1, 1, false)
 
+	app.flexLayout.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		if name, _ := app.pages.GetFrontPage(); name != mainPage {
+			return action, nil
+		}
+		return action, event
+	})
 	app.pages.AddPage(mainPage, app.flexLayout, true, true)
 	app.tviewApp.SetRoot(app.pages, true)
 	app.tviewApp.EnableMouse(true)
@@ -190,29 +196,23 @@ func (app *Application) registerGlobalKeymaps() error {
 		if name == namespacePage {
 			return event
 		}
-		var err error
+		if app.BottomRow.HandleKey(event.Key()) {
+			return nil
+		}
+		if name != mainPage {
+			return event
+		}
 		switch event.Key() {
-		case tcell.KeyF3, tcell.KeyF4:
-			if name == mainPage {
-				app.openSelectedText(event.Key() == tcell.KeyF4)
-				return nil
-			}
 		case tcell.KeyCtrlE:
-			if name == mainPage {
-				app.openEditorPreview()
-				return nil
-			}
+			app.openEditorPreview()
+			return nil
 		case tcell.KeyTab:
-			err = app.ToggleActiveFilePanel()
-		default:
-			// adding F1-F12 key hook to the global keymaps
-			fxxEventHandler := app.BottomRow.GraphicElement().GetInputCapture()
-			fxxEventHandler(event)
+			if err := app.ToggleActiveFilePanel(); err != nil {
+				log.WithError(err).Error("switch file panes")
+			}
+			return nil
 		}
 
-		if err != nil {
-			log.WithError(err)
-		}
 		return event
 	})
 	return nil

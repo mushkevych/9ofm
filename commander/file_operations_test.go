@@ -9,8 +9,8 @@ import (
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
+	"github.com/gdamore/tcell/v3/vt"
 	"github.com/mushkevych/9ofm/commander/model"
-	"github.com/mushkevych/9ofm/commander/system"
 )
 
 func operationFixture(t *testing.T) (*Application, string, string) {
@@ -142,19 +142,16 @@ func TestFileOperationRechecksSourceBeforeConfirmation(t *testing.T) {
 				want = "filesystem context changed"
 			}
 
-			messages := make(system.EventChannel, 2)
-			oldBus := system.MessageBus
-			system.MessageBus = messages
-			t.Cleanup(func() { system.MessageBus = oldBus })
 			pressOperationButton(app, form.GetButton(0))
-			select {
-			case msg := <-messages:
-				if !strings.Contains(msg.Stderr, want) {
-					t.Fatalf("reported %q, want %q", msg.Stderr, want)
-				}
-			default:
-				t.Fatal("confirmation failed silently")
+			if name, _ := app.pages.GetFrontPage(); name != "fileOperationError" {
+				t.Fatalf("confirmation did not show an error, front page = %q", name)
 			}
+			screen := operationScreen(t, app)
+			app.pages.Draw(screen)
+			if got := operationDialogText(app, screen); !strings.Contains(got, want) {
+				t.Fatalf("error dialog missing %q", want)
+			}
+			pressOperationButton(app, operationModal(t, app).GetButton(0))
 			if scenario != "removed" {
 				if _, err := os.Stat(path); err != nil {
 					t.Fatalf("confirmation modified the live entry: %v", err)
@@ -248,5 +245,152 @@ func TestRenameUnchangedThenRefreshBothPanes(t *testing.T) {
 		if got := string(panel.GetCell(2, 3).Text); got != "renamed" {
 			t.Fatalf("pane entry = %q after rename", got)
 		}
+	}
+}
+
+func operationScreen(t *testing.T, app *Application) tcell.Screen {
+	t.Helper()
+	terminal := vt.NewMockTerm(vt.MockOptSize{X: 99, Y: 24})
+	screen, err := tcell.NewTerminfoScreenFromTty(terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(screen.Fini)
+	w, h := screen.Size()
+	app.pages.SetRect(0, 0, w, h)
+	return screen
+}
+
+func operationDialogText(app *Application, screen tcell.Screen) string {
+	_, dialog := app.pages.GetFrontPage()
+	x, y, w, h := dialog.GetRect()
+	var text strings.Builder
+	for row := y + 1; row < y+h-1; row++ {
+		for column := x + 1; column < x+w-1; column++ {
+			cell, _, _ := screen.Get(column, row)
+			text.WriteString(cell)
+		}
+		text.WriteByte(' ')
+	}
+	return strings.Join(strings.Fields(text.String()), " ")
+}
+
+func fileOperationKey(app *Application, key tcell.Key) {
+	event := tcell.NewEventKey(key, "", tcell.ModNone)
+	if event = app.tviewApp.GetInputCapture()(event); event != nil {
+		if focus := app.tviewApp.GetFocus(); focus != nil {
+			if handler := focus.InputHandler(); handler != nil {
+				handler(event, app.tviewApp.SetFocus)
+			}
+		}
+	}
+}
+
+func clickFileOperation(app *Application, x, y int) {
+	event := tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone)
+	app.pages.MouseHandler()(tview.MouseLeftClick, event, app.tviewApp.SetFocus)
+}
+
+func TestFooterShortcutsAndClicksShareActions(t *testing.T) {
+	for _, method := range []string{"keyboard", "mouse"} {
+		t.Run(method, func(t *testing.T) {
+			app, _, _ := operationFixture(t)
+			screen := operationScreen(t, app)
+			pane := app.AlphaPanel.GraphicElement().(*tview.Table)
+			pane.Select(2, 0)
+			viewed, edited := false, false
+			app.BottomRow.SetFileActions(func() { viewed = true }, func() { edited = true })
+			for i, name := range []string{
+				"formRename", mainPage, mainPage, "formCopy", "formMove", "formMkdir", "formRmdir", mainPage, "formQuit",
+			} {
+				app.pages.Draw(screen)
+				if method == "keyboard" {
+					fileOperationKey(app, tcell.KeyF2+tcell.Key(i))
+				} else {
+					x, y, w, _ := app.BottomRow.GraphicElement().GetRect()
+					clickFileOperation(app, x+(2*i+1)*w/18, y)
+				}
+				if front, _ := app.pages.GetFrontPage(); front != name {
+					t.Fatalf("F%d opened %q, want %q", i+2, front, name)
+				}
+				if name != mainPage {
+					fileOperationKey(app, tcell.KeyEscape)
+					if app.tviewApp.GetFocus() != pane {
+						t.Fatalf("Escape from F%d did not restore the pane", i+2)
+					}
+				}
+			}
+			if !viewed || !edited {
+				t.Fatal("view or edit action did not run")
+			}
+		})
+	}
+}
+
+func TestFileModalKeepsPaneFocusAndBlocksOtherActions(t *testing.T) {
+	app, _, _ := operationFixture(t)
+	screen := operationScreen(t, app)
+	pane := app.BetaPanel.GraphicElement().(*tview.Table)
+	app.tviewApp.SetFocus(pane)
+	pane.Select(2, 0)
+
+	fileOperationKey(app, tcell.KeyF2)
+	form := operationModal(t, app)
+	field := form.GetFormItem(0).(*tview.InputField)
+	if app.tviewApp.GetFocus() != field {
+		t.Fatal("rename did not focus its input field")
+	}
+	fileOperationKey(app, tcell.KeyTab)
+	if app.tviewApp.GetFocus() == pane || app.tviewApp.GetFocus() == app.AlphaPanel.GraphicElement() {
+		t.Fatal("Tab escaped the confirmation")
+	}
+	for _, key := range []tcell.Key{tcell.KeyF3, tcell.KeyF7, tcell.KeyF10, tcell.KeyCtrlE, tcell.KeyCtrlC} {
+		fileOperationKey(app, key)
+	}
+	app.pages.Draw(screen)
+	clickFileOperation(app, 1, 4)
+	x, y, w, _ := app.BottomRow.GraphicElement().GetRect()
+	clickFileOperation(app, x+w-2, y)
+	if name, _ := app.pages.GetFrontPage(); name != "formRename" {
+		t.Fatalf("another action escaped the confirmation: %q", name)
+	}
+	if app.activeFilePanel != app.BetaPanel {
+		t.Fatal("click behind the modal moved pane focus")
+	}
+	pressOperationButton(app, form.GetButton(1))
+	if app.tviewApp.GetFocus() != pane {
+		t.Fatal("Cancel did not restore the right pane")
+	}
+
+	fileOperationKey(app, tcell.KeyF10)
+	pressOperationButton(app, operationModal(t, app).GetButton(1))
+	if name, _ := app.pages.GetFrontPage(); name != mainPage || app.tviewApp.GetFocus() != pane {
+		t.Fatal("Cancel from Quit did not restore the main page and right pane")
+	}
+}
+
+func TestInvalidFileOperationShowsErrorForKeyAndClick(t *testing.T) {
+	app, _, _ := operationFixture(t)
+	screen := operationScreen(t, app)
+	for _, method := range []string{"keyboard", "mouse"} {
+		app.AlphaPanel.GraphicElement().(*tview.Table).Select(1, 0)
+		app.pages.Draw(screen)
+		if method == "keyboard" {
+			fileOperationKey(app, tcell.KeyF8)
+		} else {
+			x, y, w, _ := app.BottomRow.GraphicElement().GetRect()
+			clickFileOperation(app, x+13*w/18, y)
+		}
+		if name, _ := app.pages.GetFrontPage(); name != "fileOperationError" {
+			t.Fatalf("%s did not open the file error dialog: %q", method, name)
+		}
+		app.pages.Draw(screen)
+		if got := operationDialogText(app, screen); !strings.Contains(got, "parent navigation") {
+			t.Fatalf("%s did not show the invalid selection reason", method)
+		}
+		fileOperationKey(app, tcell.KeyEscape)
 	}
 }

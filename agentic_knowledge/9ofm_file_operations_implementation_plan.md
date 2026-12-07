@@ -55,6 +55,13 @@ See the [file operation safety log](9ofm_file_operations_log.md) for completed i
 - Update the contributor test instructions with the host and native 9front commands used during the work.
 - **Acceptance** Verify the documented build, test, coverage, and static-analysis commands. Review the final diff for stale comments and test claims unsupported by the recorded runs.
 
+### Increment 6 — Add an explicit Replace action for Move
+
+- Prototype a modifier that changes Move (F6) to **Replace**. Evaluate Ctrl and Option based on the events delivered in Rio, Drawterm, and native `vt`. Choose a binding after testing terminal delivery, discoverability, and conflicts. Provide a visible Replace action for users whose terminal does not send the modifier.
+- The modifier selects the action. A separate confirmation names the exact source and existing destination before replacement. Ordinary Move and Rename continue to refuse collisions.
+- Enable Replace only where the filesystem provides a replacement operation that preserves the existing destination if the move fails. Recheck source and destination identities and the writable context at confirmation. Disable Replace where safe replacement is unavailable, including 9front until native validation establishes a safe operation.
+- **Acceptance** Verify ordinary Move still refuses collisions, the modifier and visible action open the same confirmation, and canceling leaves both paths intact. Test successful replacement on a supported filesystem, destination changes while confirming, and failures that preserve both entries. Record terminal and filesystem limitations.
+
 ## Delivery
 
 Keep each increment independently reviewable. Fix the selection and data-loss issues first. Record the tests and native smoke checks for each increment and make one focused commit after validation.
