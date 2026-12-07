@@ -11,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	tview "codeberg.org/tslocum/cview"
+	"github.com/gdamore/tcell/v3"
+	"github.com/gdamore/tcell/v3/vt"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/internal/exportregistry"
 )
@@ -127,6 +130,9 @@ func TestNamespaceExportHelper(t *testing.T) {
 	if err != nil || fallback != [2]bool{} || panes[0].ModelTree.GetPwd() != "/left" || panes[1].ModelTree.GetPwd() != "/right/nested" {
 		t.Fatalf("restore exported paths, fallback %v: %v", fallback, err)
 	}
+	t.Run("superseded attachment and mutation guards", func(t *testing.T) {
+		testNamespaceAttachmentFileCommands(t, identity, service, root)
+	})
 	if err := os.RemoveAll(filepath.Join(root, "right")); err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +160,124 @@ func TestNamespaceExportHelper(t *testing.T) {
 	if _, err := second.ReadDir("."); err == nil {
 		t.Fatal("disconnected export remained readable")
 	}
+}
+
+func testNamespaceAttachmentFileCommands(t *testing.T, identity processIdentity, service, root string) {
+	t.Helper()
+	app, left, right := operationFixture(t)
+	mounts := t.TempDir()
+	t.Setenv("TMPDIR", mounts)
+	explorer := &namespaceExplorer{
+		app: app, header: tview.NewButton(""), headerRoot: tview.NewButton(""),
+	}
+	pickerCtx, closePicker := context.WithCancel(context.Background())
+	defer closePicker()
+	picker := &namespacePicker{
+		explorer: explorer, ctx: pickerCtx, close: closePicker,
+		status: tview.NewTextView(), previous: app.BetaPanel.GraphicElement(),
+	}
+	explorer.picker = picker
+
+	// Keep the UI stopped until both candidates have loaded. The first
+	// queued result must be discarded when the second request supersedes it.
+	ctx, cancel := context.WithCancel(pickerCtx)
+	picker.cancelLoad = cancel
+	picker.openExport(ctx, identity, service, nil, namespaceHistoryEntry{})
+	entries, err := os.ReadDir(mounts)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected one loaded attachment before cancellation: %v, %v", entries, err)
+	}
+	canceledMount := filepath.Join(mounts, entries[0].Name())
+	picker.stopLoad()
+	var retainedLocal bool
+	app.tviewApp.QueueUpdate(func() {
+		retainedLocal = explorer.picker == picker && explorer.active == nil &&
+			app.AlphaPanel.GetPwd() == left && app.BetaPanel.GetPwd() == right
+	})
+	ctx, cancel = context.WithCancel(pickerCtx)
+	defer cancel()
+	picker.cancelLoad = cancel
+	picker.openExport(ctx, identity, service, nil, namespaceHistoryEntry{})
+
+	screen, err := tcell.NewTerminfoScreenFromTty(vt.NewMockTerm(vt.MockOptSize{X: 99, Y: 24}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	app.tviewApp.SetScreen(screen)
+	app.tviewApp.QueueUpdate(app.tviewApp.Stop)
+	if err := app.tviewApp.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if explorer.active == nil {
+		t.Fatalf("second attachment did not install: %s", picker.status.GetText(true))
+	}
+	t.Cleanup(func() {
+		explorer.active.Close()
+		waitForExportCleanup(t, explorer.active)
+	})
+	if !retainedLocal {
+		t.Fatal("the superseded result changed the active context or closed the picker")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(canceledMount); os.IsNotExist(err) {
+			break
+		} else if err != nil || time.Now().After(deadline) {
+			t.Fatalf("superseded helper left mount %s: %v", canceledMount, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(service); err != nil {
+		t.Fatalf("canceling an attachment removed its service: %v", err)
+	}
+
+	screen = operationScreen(t, app)
+	for _, pane := range []*tview.Table{
+		app.AlphaPanel.GraphicElement().(*tview.Table),
+		app.BetaPanel.GraphicElement().(*tview.Table),
+	} {
+		app.tviewApp.SetFocus(pane)
+		row := 2
+		for row < pane.GetRowCount() && string(pane.GetCell(row, 3).Text) != "marker" {
+			row++
+		}
+		if row == pane.GetRowCount() {
+			t.Fatal("attached pane did not list the exported marker")
+		}
+		pane.Select(row, 0)
+		for _, key := range []tcell.Key{tcell.KeyF2, tcell.KeyF4, tcell.KeyF5, tcell.KeyF6, tcell.KeyF7, tcell.KeyF8} {
+			for _, mouse := range []bool{false, true} {
+				if mouse {
+					app.pages.Draw(screen)
+					x, y, w, _ := app.BottomRow.GraphicElement().GetRect()
+					clickFileOperation(app, x+(2*int(key-tcell.KeyF2)+1)*w/18, y)
+				} else {
+					fileOperationKey(app, key)
+				}
+				wantPage := "fileOperationError"
+				if key == tcell.KeyF4 {
+					wantPage = viewerDialogPage
+				}
+				if page, _ := app.pages.GetFrontPage(); page != wantPage {
+					t.Fatalf("key %v, mouse %v opened %q, want %q", key, mouse, page, wantPage)
+				}
+				app.pages.Draw(screen)
+				if got := operationDialogText(app, screen); !strings.Contains(strings.ReplaceAll(got, "- ", "-"), "read-only") {
+					t.Fatalf("key %v, mouse %v showed %q", key, mouse, got)
+				}
+				fileOperationKey(app, tcell.KeyEscape)
+				if page, _ := app.pages.GetFrontPage(); page != mainPage || app.tviewApp.GetFocus() != pane {
+					t.Fatalf("dismissing key %v error did not restore the active pane", key)
+				}
+			}
+		}
+	}
+	assertOperationFile(t, filepath.Join(root, "marker"), "export")
+	assertOperationFile(t, filepath.Join(left, "left-entry"), "fixture")
+	assertOperationFile(t, filepath.Join(right, "right-entry"), "fixture")
 }
 
 func waitForExportCleanup(t *testing.T, export *namespaceExport) {

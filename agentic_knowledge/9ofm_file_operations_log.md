@@ -26,3 +26,12 @@ The main footer and keyboard shortcuts share the same action table. F9 remains d
 - The full commander, model, publisher, and registry suites passed on native 9front AMD64 in QEMU. Mock-terminal coverage includes each footer action by keyboard and mouse, F9’s disabled behavior, modal focus and isolation, and on-screen errors from dispatch and confirmation.
 - The 9front serial smoke test verified F10 Cancel, Escape, and Quit. Quitting from Local and from an active export restored the terminal and returned to the shell. The attached run left no helper mount directory and preserved the publisher’s service.
 - The previously reported F10 shutdown hang did not reproduce on the pre-increment build in either Local or an attached export. The Cancel and Escape behavior was corrected independently. Graphical terminal shutdown was outside these checks.
+
+## Increment 4 — Expand unit and native test coverage
+
+The shared fixture creates two disposable panes and can leave the right pane empty. Tests cover entry commands on the parent row and an empty pane, Mkdir without a selection, and confirmation after switching to a read-only context. Rename, Copy, and Move refuse a destination created after the prompt opens, preserve file contents, and restore focus after the visible error. A failed second-pane load preserves both active paths and lets the pending right-to-left Copy complete against the original context.
+
+- macOS ARM64 `go test ./...` and `go vet ./...` passed. The commander test suite exercised 85.6% of statements across the host builds of commander and controller with `-coverpkg=./commander,./commander/controller`.
+- The Plan 9 AMD64 cross-build passed. The full commander, model, publisher, and registry test binaries passed on 9front AMD64 in QEMU.
+- Plan 9-only coverage includes a live 9P export whose loaded result is superseded before the UI installs it. Both panes retain their local paths until the next result installs. The canceled helper removes its mount and the posted service remains available. In the attached context, F2, F4, F5, F6, F7, and F8 show read-only errors by keyboard and footer click from either pane. Dismissing each error restores focus, and the exported marker and local fixture files retain their contents.
+- Terminal dispatch used a mock screen inside the native guest. The increment 3 serial F10 smoke remains the latest terminal restoration check. Graphical terminal behavior remains unchecked.

@@ -1,6 +1,8 @@
 package commander
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,8 +17,17 @@ import (
 
 func operationFixture(t *testing.T) (*Application, string, string) {
 	t.Helper()
+	return operationPanes(t, "right-entry")
+}
+
+func operationPanes(t *testing.T, rightEntry string) (*Application, string, string) {
+	t.Helper()
 	left, right := t.TempDir(), t.TempDir()
-	for _, path := range []string{filepath.Join(left, "left-entry"), filepath.Join(right, "right-entry")} {
+	paths := []string{filepath.Join(left, "left-entry")}
+	if rightEntry != "" {
+		paths = append(paths, filepath.Join(right, rightEntry))
+	}
+	for _, path := range paths {
 		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -78,18 +89,21 @@ func TestFileOperationsFollowPaneFocus(t *testing.T) {
 }
 
 func TestFileOperationsRejectNavigationAndEmptySelection(t *testing.T) {
-	app, _, _ := operationFixture(t)
-	table := app.AlphaPanel.GraphicElement().(*tview.Table)
+	app, left, right := operationPanes(t, "")
+	leftTable := app.AlphaPanel.GraphicElement().(*tview.Table)
+	rightTable := app.BetaPanel.GraphicElement().(*tview.Table)
 	for _, selection := range []struct {
 		name string
+		pane *tview.Table
 		row  int
 		want string
 	}{
-		{"parent row", 1, "parent navigation"},
-		{"no entry", 99, "select a file or directory"},
+		{"parent row", leftTable, 1, "parent navigation"},
+		{"no entry", rightTable, rightTable.GetRowCount(), "select a file or directory"},
 	} {
 		t.Run(selection.name, func(t *testing.T) {
-			table.Select(selection.row, 0)
+			app.tviewApp.SetFocus(selection.pane)
+			selection.pane.Select(selection.row, 0)
 			for _, action := range []func() error{app.BottomRow.F2, app.BottomRow.F5, app.BottomRow.F6, app.BottomRow.F8} {
 				if err := action(); err == nil || !strings.Contains(err.Error(), selection.want) {
 					t.Fatalf("action returned %v, want %q", err, selection.want)
@@ -100,14 +114,60 @@ func TestFileOperationsRejectNavigationAndEmptySelection(t *testing.T) {
 			}
 		})
 	}
-	if err := app.BottomRow.F7(); err != nil {
-		t.Fatalf("mkdir required an entry: %v", err)
+	if entries, err := os.ReadDir(right); err != nil || len(entries) != 0 {
+		t.Fatalf("right pane directory changed: %v, %v", entries, err)
 	}
-	pressOperationButton(app, operationModal(t, app).GetButton(1))
+	assertOperationFile(t, filepath.Join(left, "left-entry"), "fixture")
+}
+
+func assertOperationFile(t *testing.T, path, want string) {
+	t.Helper()
+	if data, err := os.ReadFile(path); err != nil || string(data) != want {
+		t.Fatalf("%s = %q, %v, want %q", path, data, err, want)
+	}
+}
+
+func TestFileOperationsRefuseDestinationCreatedDuringConfirmation(t *testing.T) {
+	for _, key := range []tcell.Key{tcell.KeyF2, tcell.KeyF5, tcell.KeyF6} {
+		t.Run(tcell.NewEventKey(key, "", tcell.ModNone).Name(), func(t *testing.T) {
+			app, left, right := operationFixture(t)
+			// Both panes show the same directory so Move reaches the collision
+			// check on Plan 9, where cross-directory Move is unsupported.
+			if err := app.switchFilesystem(model.NewLocalFilesystemSession(), right, right); err != nil {
+				t.Fatal(err)
+			}
+			screen := operationScreen(t, app)
+			pane := app.BetaPanel.GraphicElement().(*tview.Table)
+			app.tviewApp.SetFocus(pane)
+			pane.Select(2, 0)
+			fileOperationKey(app, key)
+			form := operationModal(t, app)
+			form.GetFormItem(0).(*tview.InputField).SetText("occupied")
+			target := filepath.Join(right, "occupied")
+			if err := os.WriteFile(target, []byte("late arrival"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			pressOperationButton(app, form.GetButton(0))
+			app.pages.Draw(screen)
+			if page, _ := app.pages.GetFrontPage(); page != "fileOperationError" {
+				t.Fatalf("collision opened %q", page)
+			}
+			if got := operationDialogText(app, screen); !strings.Contains(got, "exist") {
+				t.Fatalf("collision dialog = %q", got)
+			}
+			fileOperationKey(app, tcell.KeyEscape)
+			if app.tviewApp.GetFocus() != pane {
+				t.Fatal("dismissing the error did not restore the source pane")
+			}
+			assertOperationFile(t, target, "late arrival")
+			assertOperationFile(t, filepath.Join(right, "right-entry"), "fixture")
+			assertOperationFile(t, filepath.Join(left, "left-entry"), "fixture")
+		})
+	}
 }
 
 func TestFileOperationRechecksSourceBeforeConfirmation(t *testing.T) {
-	for _, scenario := range []string{"removed", "replaced", "context changed"} {
+	for _, scenario := range []string{"removed", "replaced", "read-only context", "context changed"} {
 		t.Run(scenario, func(t *testing.T) {
 			app, left, right := operationFixture(t)
 			path := filepath.Join(left, "left-entry")
@@ -131,13 +191,15 @@ func TestFileOperationRechecksSourceBeforeConfirmation(t *testing.T) {
 					t.Fatal(err)
 				}
 				want = "has been replaced"
-			case "context changed":
+			case "read-only context", "context changed":
 				export := model.NewReadOnlyFilesystemSession(fstest.MapFS{})
 				if err := app.switchFilesystem(export, "/", "/"); err != nil {
 					t.Fatal(err)
 				}
-				if err := app.switchFilesystem(model.NewLocalFilesystemSession(), left, right); err != nil {
-					t.Fatal(err)
+				if scenario == "context changed" {
+					if err := app.switchFilesystem(model.NewLocalFilesystemSession(), left, right); err != nil {
+						t.Fatal(err)
+					}
 				}
 				want = "filesystem context changed"
 			}
@@ -162,19 +224,21 @@ func TestFileOperationRechecksSourceBeforeConfirmation(t *testing.T) {
 }
 
 func TestMkdirUsesCapturedPaneWithoutSelection(t *testing.T) {
-	app, left, right := operationFixture(t)
-	app.AlphaPanel.GraphicElement().(*tview.Table).Select(99, 0)
+	app, left, right := operationPanes(t, "")
+	pane := app.BetaPanel.GraphicElement().(*tview.Table)
+	app.tviewApp.SetFocus(pane)
+	pane.Select(pane.GetRowCount(), 0)
 	if err := app.BottomRow.F7(); err != nil {
 		t.Fatal(err)
 	}
 	form := operationModal(t, app)
 	form.GetFormItem(0).(*tview.InputField).SetText("new-directory")
-	app.tviewApp.SetFocus(app.BetaPanel.GraphicElement())
+	app.tviewApp.SetFocus(app.AlphaPanel.GraphicElement())
 	pressOperationButton(app, form.GetButton(0))
-	if info, err := os.Stat(filepath.Join(left, "new-directory")); err != nil || !info.IsDir() {
+	if info, err := os.Stat(filepath.Join(right, "new-directory")); err != nil || !info.IsDir() {
 		t.Fatalf("captured pane did not receive directory: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(right, "new-directory")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(left, "new-directory")); !os.IsNotExist(err) {
 		t.Fatalf("mkdir used the subsequently focused pane: %v", err)
 	}
 }
@@ -218,6 +282,46 @@ func TestCopyUsesEditedDestinationAndRefreshesPanes(t *testing.T) {
 	}
 	if got := string(app.BetaPanel.GraphicElement().(*tview.Table).GetCell(2, 3).Text); got != "edited-destination" {
 		t.Fatalf("destination pane first entry = %q after copy", got)
+	}
+}
+
+func TestFailedSecondPaneLoadPreservesPendingCopy(t *testing.T) {
+	app, left, right := operationFixture(t)
+	pane := app.BetaPanel.GraphicElement().(*tview.Table)
+	app.tviewApp.SetFocus(pane)
+	pane.Select(2, 0)
+	fileOperationKey(app, tcell.KeyF5)
+	form := operationModal(t, app)
+	field := form.GetFormItem(0).(*tview.InputField)
+	if got := field.GetText(); got != filepath.Join(left, "right-entry") {
+		t.Fatalf("copy from right pane proposed %q", got)
+	}
+
+	candidate := model.NewReadOnlyFilesystemSession(fstest.MapFS{"valid/foreign": {}})
+	err := app.switchFilesystem(candidate, "/valid", "/missing")
+	if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "panel B") {
+		t.Fatalf("second pane load returned %v", err)
+	}
+	if app.AlphaPanel.GetPwd() != left || app.BetaPanel.GetPwd() != right {
+		t.Fatal("failed context switch changed a pane path")
+	}
+	if page, _ := app.pages.GetFrontPage(); page != "formCopy" || app.tviewApp.GetFocus() != field {
+		t.Fatal("failed context switch interrupted the pending copy")
+	}
+	field.SetText("copied-from-right")
+	pressOperationButton(app, form.GetButton(0))
+	if page, _ := app.pages.GetFrontPage(); page != mainPage || app.tviewApp.GetFocus() != pane {
+		t.Fatal("confirmation did not return to the right pane")
+	}
+	assertOperationFile(t, filepath.Join(left, "left-entry"), "fixture")
+	assertOperationFile(t, filepath.Join(left, "copied-from-right"), "fixture")
+	assertOperationFile(t, filepath.Join(right, "right-entry"), "fixture")
+	leftTable := app.AlphaPanel.GraphicElement().(*tview.Table)
+	if got := string(leftTable.GetCell(2, 3).Text); got != "copied-from-right" {
+		t.Fatalf("left pane first entry = %q after copy", got)
+	}
+	if got := string(pane.GetCell(2, 3).Text); got != "right-entry" {
+		t.Fatalf("right pane first entry = %q after copy", got)
 	}
 }
 
