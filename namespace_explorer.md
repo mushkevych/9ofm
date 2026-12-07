@@ -14,9 +14,9 @@ This document describes the current design and delivery scopes. When a decision 
 
 ## Target behavior
 
-On Plan 9 and 9front, replace the one-row placeholder above the file panes with a keyboard-accessible namespace selector. The header shows the active context, initially **Current namespace**, and opens a process picker by PID and process name. Returning to the current namespace restores its saved pane paths. On other operating systems, omit the selector and collapse the header row; namespace actions must be unavailable and must not fall back to local filesystem operations. The feature uses Plan 9 process and file namespace semantics and does not require an equivalent on other operating systems.
+On Plan 9 and 9front, show a keyboard-accessible namespace selector above the file panes. The header shows the active context, initially **Current namespace**, and opens a process picker by PID and process name. Returning to the current namespace restores its saved pane paths. On other operating systems, omit the selector and collapse the header rows; namespace actions must be unavailable and must not fall back to local filesystem operations. The feature uses Plan 9 process and file namespace semantics and does not require an equivalent on other operating systems.
 
-The selector applies to both panes. Selecting a process displays its identity and capability status. Viewing a namespace description or topology never changes the active filesystem context. Only an explicit Attach action, or a future validated Reconstruct action, may prepare a new filesystem session. On first attachment, load both panes from the export's logical root `/`. Commit the context switch only after both initial views load. On denial, process exit, an unavailable export or an incomplete reconstruction, keep the active context and display the reason. Keep `-a` and `-b` as startup paths for the current namespace.
+The selector applies to both panes. Selecting a process displays its identity and capability status. Viewing a namespace description or topology never changes the active filesystem context. Only an explicit Attach action, or a future validated Reconstruct action, may prepare a new filesystem session. On first attachment, load both panes from the export’s logical root `/`. On reattachment to the same live service, restore each pane’s saved path where possible. Commit the context switch only after both views load. On denial, process exit, an unavailable export or an incomplete reconstruction, keep the active context and display the reason. Keep `-a` and `-b` as startup paths for the current namespace.
 
 ## Context Viewer (Ctrl+N)
 
@@ -86,7 +86,7 @@ Unavailable actions remain visibly disabled with an explanation; F7 must not run
 
 ## Increment scopes
 
-### Completed increments (1–11)
+### Completed increments (1–12)
 
 See [namespace_explorer_log.md](namespace_explorer_log.md) for implementation and validation records.
 
@@ -110,16 +110,7 @@ See [namespace_explorer_log.md](namespace_explorer_log.md) for implementation an
 
 11. **Validate and manage attachment lifetime.** The viewer checks selected processes, registered publisher metadata, and native service entries through attachment. Both panes switch only after loading successfully. Canceling or replacing a session closes its helper. The helper restricts explicit viewer reads of export contents.
 
-### Pending increment (12)
-
-Complete the following in order, with a separate commit per increment. Each increment should leave the application usable and independently testable. Keep unimplemented actions visibly unavailable rather than providing stub actions that appear to succeed.
-
-#### Increment 12 — Context navigation history and usability
-
-- Store last valid left/right pane paths per context/session identity (not PID alone). On first attachment start at `/`; on returning to the same valid context restore saved paths where possible, otherwise fall back explicitly to its logical root. Always restore saved local pane paths when switching back.
-- Show active context type, identity/verification status and export root in the header. Clearly identify disconnected or unavailable sessions; avoid silent local fallback.
-- Review layout, tab order, mouse/keyboard parity, resizing and refresh behavior. Keep both panes on one context; independent per-pane contexts and cross-context file operations are outside this phase.
-- **Acceptance:** Switch local → export A → export B → local → A; test unavailable saved paths, changed endpoints, failed initial loads, context labeling, and resource cleanup. Where practical, smoke-test a non-Plan 9 build: namespace actions remain unavailable, unsupported requests fail gracefully, and no unintended filesystem changes occur. Feature parity is not an acceptance criterion.
+12. **Restore paths per namespace context.** The application remembers both panes for each export endpoint and native service identity. The header shows the context type, PID verification status, export root and availability. When a saved export path becomes unavailable, its pane starts at the export root and reports the reset.
 
 ## Reconstruction status
 
@@ -181,3 +172,11 @@ When you choose a registration, its target PID claim must match the inspected pr
 A registration expires when the publisher closes it, the claimed publisher can no longer be checked, or the service entry disappears or changes. The attachment helper owns its mount and private pipes. Closing the viewer during attachment, choosing Local, replacing a context, or exiting the application cancels the applicable helper. A stalled reply times out after 10 seconds. The viewer never removes the publisher’s registration or service. A failed attachment leaves both panes on their active context.
 
 The publisher uses `exportfs -R`. The attachment helper exposes directory listing, stat, and explicit F3 content reads. It caps each content read at 4 MiB and rejects known device, process, network and control paths, including nested occurrences. Set `9OFM_EXPORT_VIEW_PREFIX` to a clean absolute export path such as `/docs` to restrict F3 to that subtree. Plan 9 mounts can hide synthetic files under ordinary names. A publisher should expose only a subtree intended for browsing.
+
+### Returning to a context
+
+Pane history lasts for the current 9ofm process. Local has its own pair of paths. Export history is keyed by the endpoint and native service identity, so selecting the same PID or reusing an endpoint name for a replacement service starts with fresh paths. A first attachment opens both panes at logical `/`.
+
+If a saved export directory is missing, inaccessible, or replaced by a file, 9ofm tries logical `/` for that pane and displays which pane was reset. The other pane keeps its saved path if it loads successfully. A transport failure or failed root load leaves the previous context active. Returning to Local loads the saved Local paths as a pair and reports an error if either cannot be loaded.
+
+The header shows Local or the 9P context, the operator-associated PID and its unverified status, and the endpoint and claimed source root when registered. For manual endpoints, the header shows the logical root `/`. The 9P header reports unavailability when directory access detects it. Both header rows open the viewer with a click. Ctrl+N opens it from a pane or header and focus returns to the pane when the viewer closes. F5 refreshes the process list and inspected details. Reopening the attachment prompt scans registrations again.

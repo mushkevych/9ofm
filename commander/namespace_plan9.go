@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
@@ -15,13 +16,20 @@ import (
 )
 
 type namespaceExplorer struct {
-	app          *Application
-	header       *tview.Button
-	picker       *namespacePicker
-	active       *namespaceExport
-	local        [2]string
-	readError    error
-	activeDetail string
+	app            *Application
+	header         *tview.Button
+	headerRoot     *tview.Button
+	picker         *namespacePicker
+	active         *namespaceExport
+	local          [2]string
+	history        map[string]namespaceHistoryEntry
+	activeService  exportregistry.Service
+	activeEndpoint string
+	activePID      string
+	activeRoot     string
+	fallback       string
+	readError      error
+	activeDetail   string
 }
 
 const (
@@ -70,21 +78,29 @@ type namespacePicker struct {
 }
 
 func (app *Application) addNamespaceHeader() {
-	explorer := &namespaceExplorer{app: app}
-	explorer.header = tview.NewButton("Namespace: current  [Ctrl+N]")
+	explorer := &namespaceExplorer{app: app, history: make(map[string]namespaceHistoryEntry)}
+	explorer.header = tview.NewButton("")
+	explorer.headerRoot = tview.NewButton("")
+	explorer.updateHeader()
 	open := func() {
 		if explorer.picker == nil {
 			explorer.picker = explorer.openPicker()
 		}
 	}
-	explorer.header.SetSelectedFunc(open)
-	app.flexLayout.AddItem(explorer.header, 1, 1, false)
+	for _, button := range []*tview.Button{explorer.header, explorer.headerRoot} {
+		button.SetSelectedFunc(open)
+		app.flexLayout.AddItem(button, 1, 0, false)
+	}
 	app.closeNamespace = func() {
 		if explorer.picker != nil {
 			explorer.picker.close()
 		}
 		if explorer.active != nil {
 			explorer.active.Close()
+			select {
+			case <-explorer.active.done:
+			case <-time.After(exportTimeout):
+			}
 		}
 	}
 	app.namespaceKey = func(event *tcell.EventKey) bool {
@@ -93,13 +109,45 @@ func (app *Application) addNamespaceHeader() {
 		}
 		if event.Key() == tcell.KeyCtrlN {
 			focus := app.tviewApp.GetFocus()
-			if focus == app.AlphaPanel.GraphicElement() || focus == app.BetaPanel.GraphicElement() {
+			if focus == app.AlphaPanel.GraphicElement() || focus == app.BetaPanel.GraphicElement() ||
+				focus == explorer.header || focus == explorer.headerRoot {
 				open()
 				return true
 			}
 		}
 		return false
 	}
+}
+
+func (e *namespaceExplorer) updateHeader() {
+	if e.active == nil {
+		e.header.SetLabel("Current namespace  [Ctrl+N]")
+		e.headerRoot.SetLabel("Local root /")
+		return
+	}
+	label := "9P · PID " + e.activePID + " unverified · read-only"
+	if e.readError != nil {
+		label = "9P unavailable · PID " + e.activePID + " unverified"
+	}
+	e.header.SetLabel(label + "  [Ctrl+N]")
+	root := "Root /"
+	if e.activeRoot != "" {
+		root = "Claimed root " + e.activeRoot
+	}
+	root += " · " + e.activeEndpoint
+	if e.fallback != "" {
+		root = e.fallback + " · " + root
+	}
+	e.headerRoot.SetLabel(tview.Escape(root))
+}
+
+func (e *namespaceExplorer) rememberPaths() {
+	paths := [2]string{e.app.AlphaPanel.GetPwd(), e.app.BetaPanel.GetPwd()}
+	if e.active == nil {
+		e.local = paths
+		return
+	}
+	e.history[e.activeEndpoint] = namespaceHistoryEntry{service: e.activeService, paths: paths}
 }
 
 func (e *namespaceExplorer) closePicker() {
@@ -193,8 +241,12 @@ func (p *namespacePicker) runAction(key tcell.Key) {
 func (e *namespaceExplorer) newPicker() *namespacePicker {
 	app := e.app
 	ctx, cancel := context.WithCancel(context.Background())
+	previous := app.tviewApp.GetFocus()
+	if previous == e.header || previous == e.headerRoot {
+		previous = app.activeFilePanel.GraphicElement()
+	}
 	picker := &namespacePicker{
-		explorer: e, previous: app.tviewApp.GetFocus(), ctx: ctx, close: cancel,
+		explorer: e, previous: previous, ctx: ctx, close: cancel,
 		list: &namespaceProcessList{tview.NewList()}, details: tview.NewTextView(),
 	}
 	picker.list.ShowSecondaryText(false)
@@ -591,8 +643,11 @@ func (p *namespacePicker) attachAction() {
 	ctx, cancel := context.WithCancel(p.ctx)
 	p.cancelLoad = cancel
 	identity := *p.selected
+	e := p.explorer
+	e.rememberPaths()
+	history := e.history[service]
 	p.status.SetText("Opening " + service + "…")
-	go p.openExport(ctx, identity, service, registration)
+	go p.openExport(ctx, identity, service, registration, history)
 }
 
 func (p *namespacePicker) discoverExports() {
@@ -662,7 +717,7 @@ func validateNamespaceAttachment(process processIdentity, endpoint string, expec
 	return nil
 }
 
-func (p *namespacePicker) openExport(ctx context.Context, process processIdentity, service string, registration *exportregistry.Record) {
+func (p *namespacePicker) openExport(ctx context.Context, process processIdentity, service string, registration *exportregistry.Record, history namespaceHistoryEntry) {
 	expected, err := exportregistry.InspectService(service)
 	if err == nil {
 		err = validateNamespaceAttachment(process, service, expected, registration)
@@ -692,7 +747,7 @@ func (p *namespacePicker) openExport(ctx context.Context, process processIdentit
 		return
 	}
 	filesystem := model.NewReadOnlyDirectorySession(export)
-	views, err := loadPaneViews(filesystem, "/", "/")
+	views, fallback, err := loadExportPaneViews(filesystem, history.pathsFor(expected))
 	if err == nil {
 		err = validateNamespaceAttachment(process, service, expected, registration)
 	}
@@ -709,22 +764,33 @@ func (p *namespacePicker) openExport(ctx context.Context, process processIdentit
 		}
 		e := p.explorer
 		old := e.active
-		if old == nil {
-			e.local = [2]string{e.app.AlphaPanel.GetPwd(), e.app.BetaPanel.GetPwd()}
-		}
 		e.active, e.readError = export, nil
+		e.activeService, e.activeEndpoint, e.activePID = expected, service, process.pid
+		e.activeRoot = ""
 		e.activeDetail = fmt.Sprintf("Service owner %s checked against /srv. Operator-associated PID %s unverified.", expected.Owner, process.pid)
 		if registration != nil {
+			e.activeRoot = registration.Root
 			e.activeDetail = fmt.Sprintf("Service owner %s checked. Publisher claim matches live PID %d. Target PID %s unverified.", expected.Owner, registration.PublisherPID, process.pid)
 		}
-		header := "Namespace: PID " + process.pid + " (read-only, unverified)"
-		e.header.SetLabel(header + "  [Ctrl+N]")
-		export.onFailure = func(err error) {
+		e.fallback = ""
+		switch fallback {
+		case [2]bool{true, true}:
+			e.fallback = "A and B reset to /"
+		case [2]bool{true, false}:
+			e.fallback = "A reset to /"
+		case [2]bool{false, true}:
+			e.fallback = "B reset to /"
+		}
+		if e.fallback != "" {
+			e.activeDetail = e.fallback + " because saved paths were unavailable. " + e.activeDetail
+		}
+		e.updateHeader()
+		export.onAvailability = func(err error) {
 			if e.active != export {
 				return
 			}
 			e.readError = err
-			e.header.SetLabel(header + " — read error  [Ctrl+N]")
+			e.updateHeader()
 		}
 		e.app.installFilesystem(filesystem, views)
 		e.closePicker()
@@ -759,9 +825,10 @@ func (p *namespacePicker) returnLocal() {
 		}
 		p.update(ctx, func() {
 			old := e.active
+			e.rememberPaths()
 			e.active, e.readError = nil, nil
 			e.app.installFilesystem(local, views)
-			e.header.SetLabel("Namespace: current  [Ctrl+N]")
+			e.updateHeader()
 			e.closePicker()
 			old.Close()
 		})

@@ -73,3 +73,14 @@ The UI takes ownership of a candidate helper only when its queued context switch
 - Native 9front AMD64 registry, publisher, commander, and read-only probe tests passed. Coverage included PID exit and reuse detection, inconsistent metadata, missing and denied services, timed-out and canceled helpers, client cleanup with the owner’s service still posted, second-pane load failure, denied mutations, and restricted content paths.
 - A 9front serial smoke test attached to two discovered exports in succession, returned to Local with one Ctrl+L issued during process-list loading, and attached to a manually entered endpoint. Ctrl+C restored the shell, and interrupting the publishers removed their registrations and services.
 - Serial F10 Quit and graphical Rio, Drawterm, and `vt` were unverified for this increment.
+
+## Increment 12 · December 7, 2026
+
+The explorer keeps an in-memory pair of pane paths for Local and for each endpoint’s native service identity. Reattaching to a matching service restores each pane independently. A missing, inaccessible, or replaced saved directory resets that pane to the export root. Both views must load before the application switches contexts.
+
+The two-row header shows the context type, endpoint, claimed source root for a registration, PID verification level, and path reset feedback. Directory access updates the availability indicator. Both header rows open the viewer by click, and returning from the viewer restores pane focus. On application exit, an active helper has a bounded interval to finish cleanup.
+
+- On 9front AMD64, the full commander, publisher, and registry suites passed alongside the native read-only export probe. Tests covered service identity changes, missing saved paths and paths with an ancestor replaced by a file, failed second-pane loads, context labels, and narrow Context Viewer scrolling, refresh, and mouse and keyboard actions.
+- The 9front serial smoke test completed Local → export A → export B → Local → export A. Both distinct saved Local paths and both distinct saved A paths were restored. Exiting with A active left no helper mount directories. Interrupting the publishers removed both service entries and registrations.
+- Plan 9 AMD64 cross-builds and macOS ARM64 tests and build passed. A macOS pseudo-terminal smoke test confirmed that Ctrl+N left the file panes active, the helper invocation was rejected, and the disposable pane files were unchanged. The harness terminated the app after those checks.
+- F10 Quit in the serial harness and graphical Rio, Drawterm, and `vt` were unverified for this increment.

@@ -28,9 +28,10 @@ type exportRequest struct {
 }
 
 type exportReply struct {
-	Entries []exportMetadata
-	Data    []byte
-	Error   string
+	Entries         []exportMetadata
+	Data            []byte
+	Error           string
+	PathUnavailable bool
 }
 
 type exportMetadata struct {
@@ -46,16 +47,16 @@ func (m exportMetadata) ModTime() time.Time { return time.Unix(int64(m.Dir.Mtime
 func (m exportMetadata) Sys() any           { return &m.Dir }
 
 type namespaceExport struct {
-	cmd          *exec.Cmd
-	in           *json.Encoder
-	out          *json.Decoder
-	mount        string
-	closeOnce    sync.Once
-	closed       chan struct{}
-	done         chan struct{}
-	exchangeGate chan struct{}
-	timeout      time.Duration
-	onFailure    func(error)
+	cmd            *exec.Cmd
+	in             *json.Encoder
+	out            *json.Decoder
+	mount          string
+	closeOnce      sync.Once
+	closed         chan struct{}
+	done           chan struct{}
+	exchangeGate   chan struct{}
+	timeout        time.Duration
+	onAvailability func(error)
 }
 
 func startNamespaceExport(service string, expected exportregistry.Service) (*namespaceExport, error) {
@@ -164,6 +165,9 @@ func (e *namespaceExport) exchange(request *exportRequest) (exportReply, error) 
 			return r.reply, fmt.Errorf("9P export disconnected: %w", r.err)
 		}
 		if r.reply.Error != "" {
+			if r.reply.PathUnavailable {
+				return r.reply, fmt.Errorf("%s: %w", r.reply.Error, errExportPathUnavailable)
+			}
 			return r.reply, errors.New(r.reply.Error)
 		}
 		return r.reply, nil
@@ -181,8 +185,8 @@ func (e *namespaceExport) receive() (exportReply, error) {
 
 func (e *namespaceExport) request(name string, list bool) ([]exportMetadata, error) {
 	reply, err := e.exchange(&exportRequest{Path: name, List: list})
-	if err != nil && e.onFailure != nil {
-		e.onFailure(err)
+	if e.onAvailability != nil && (name == "." || !errors.Is(err, errExportPathUnavailable)) {
+		e.onAvailability(err)
 	}
 	return reply.Entries, err
 }
@@ -192,6 +196,13 @@ func (e *namespaceExport) ReadViewerFile(name string, limit int64) ([]byte, erro
 		return nil, err
 	}
 	reply, err := e.exchange(&exportRequest{Path: name, ReadLimit: limit})
+	if err != nil && e.onAvailability != nil {
+		select {
+		case <-e.closed:
+			e.onAvailability(err)
+		default:
+		}
+	}
 	return reply.Data, err
 }
 
@@ -330,6 +341,9 @@ func serveNamespaceExport(root fs.FS, input io.Reader, output *json.Encoder) {
 		}
 		if err != nil {
 			reply.Error = err.Error()
+			var native syscall.ErrorString
+			reply.PathUnavailable = errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) ||
+				(errors.As(err, &native) && strings.HasPrefix(native.Error(), syscall.ENOTDIR.Error()))
 		}
 		if output.Encode(reply) != nil {
 			return

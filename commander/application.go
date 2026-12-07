@@ -86,16 +86,21 @@ func (app *Application) switchFilesystem(filesystem model.FilesystemSession, alp
 func loadPaneViews(filesystem model.FilesystemSession, alphaRoot, betaRoot string) ([2]*view.FileTreeView, error) {
 	var views [2]*view.FileTreeView
 	for i, path := range [...]string{alphaRoot, betaRoot} {
-		tree, err := filesystem.ReadFileTree(path)
-		if err != nil {
-			return views, fmt.Errorf("panel %c: %w", 'A'+i, err)
-		}
-		views[i], err = view.NewFileTreeView(tree)
+		var err error
+		views[i], err = loadPaneView(filesystem, path)
 		if err != nil {
 			return views, fmt.Errorf("panel %c: %w", 'A'+i, err)
 		}
 	}
 	return views, nil
+}
+
+func loadPaneView(filesystem model.FilesystemSession, path string) (*view.FileTreeView, error) {
+	tree, err := filesystem.ReadFileTree(path)
+	if err != nil {
+		return nil, err
+	}
+	return view.NewFileTreeView(tree)
 }
 
 func (app *Application) installFilesystem(filesystem model.FilesystemSession, views [2]*view.FileTreeView) {

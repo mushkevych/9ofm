@@ -45,6 +45,8 @@ func (s FilesystemSession) ReadOnly() bool {
 	return !s.local
 }
 
+var ErrNotDirectory = errors.New("not a directory")
+
 // ReadFileTree reads a directory in the current process namespace.
 func ReadFileTree(fqfp string) (*FileTreeModel, error) {
 	return NewLocalFilesystemSession().ReadFileTree(fqfp)
@@ -70,7 +72,7 @@ func (s FilesystemSession) ReadFileTree(fqfp string) (*FileTreeModel, error) {
 		return nil, err
 	}
 	if !root.IsDir() {
-		return nil, fmt.Errorf("%q is not a directory", fqfp)
+		return nil, fmt.Errorf("%q: %w", fqfp, ErrNotDirectory)
 	}
 	entries, err := readNamespaceDirectory(s.root, filesystemPath(fqfp))
 	if err != nil {

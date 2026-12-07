@@ -34,6 +34,11 @@ func TestNamespaceExportHelper(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "marker"), []byte("export"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	for _, dir := range []string{"left", "right/nested"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	client, server, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -117,6 +122,26 @@ func TestNamespaceExportHelper(t *testing.T) {
 	if err != nil || string(data) != "export" {
 		t.Fatalf("read exported file: %q, %v", data, err)
 	}
+	saved := [2]string{"/left", "/right/nested"}
+	panes, fallback, err := loadExportPaneViews(session, saved)
+	if err != nil || fallback != [2]bool{} || panes[0].ModelTree.GetPwd() != "/left" || panes[1].ModelTree.GetPwd() != "/right/nested" {
+		t.Fatalf("restore exported paths, fallback %v: %v", fallback, err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "right")); err != nil {
+		t.Fatal(err)
+	}
+	panes, fallback, err = loadExportPaneViews(session, saved)
+	if err != nil || fallback != [2]bool{false, true} || panes[0].ModelTree.GetPwd() != "/left" || panes[1].ModelTree.GetPwd() != "/" {
+		t.Fatalf("restore after removing right path, fallback %v: %v", fallback, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "right"), []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	panes, fallback, err = loadExportPaneViews(session, saved)
+	if err != nil || fallback != [2]bool{false, true} || panes[1].ModelTree.GetPwd() != "/" {
+		t.Fatalf("restore after replacing directory with file, fallback %v: %v", fallback, err)
+	}
+
 	if err := identity.validate(); err != nil {
 		t.Fatal(err)
 	}
