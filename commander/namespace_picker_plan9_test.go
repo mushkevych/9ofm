@@ -1,0 +1,160 @@
+package commander
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	tview "codeberg.org/tslocum/cview"
+	"github.com/gdamore/tcell/v3"
+	"github.com/gdamore/tcell/v3/vt"
+)
+
+func TestNamespacePickerActionsAndScrolling(t *testing.T) {
+	ui := tview.NewApplication()
+	app, err := NewApplication(ui, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+
+	explorer := &namespaceExplorer{app: app}
+	pane := ui.GetFocus()
+	picker := explorer.newPicker()
+	explorer.picker = picker
+	t.Cleanup(picker.close)
+	app.namespaceKey = func(event *tcell.EventKey) bool {
+		return explorer.picker != nil && picker.handleKey(event.Key())
+	}
+
+	terminal := vt.NewMockTerm(vt.MockOptSize{X: 30, Y: 22})
+	screen, err := tcell.NewTerminfoScreenFromTty(terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(screen.Fini)
+	draw := func(height int) {
+		app.pages.SetRect(0, 0, 30, height)
+		app.pages.Draw(screen)
+	}
+	mouse := func(target tview.Primitive, action tview.MouseAction) {
+		x, y, w, _ := target.GetRect()
+		event := tcell.NewEventMouse(x+w/2, y, tcell.ButtonNone, tcell.ModNone)
+		app.pages.MouseHandler()(action, event, ui.SetFocus)
+	}
+	key := func(value tcell.Key) {
+		event := tcell.NewEventKey(value, "", tcell.ModNone)
+		if event = ui.GetInputCapture()(event); event != nil {
+			ui.GetFocus().InputHandler()(event, ui.SetFocus)
+		}
+	}
+
+	mainMouse := false
+	app.flexLayout.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		mainMouse = true
+		return action, event
+	})
+	draw(18)
+	mouse(app.pages, tview.MouseLeftClick)
+	if mainMouse || ui.GetFocus() != picker.list.List {
+		t.Fatal("click on modal border reached the main page or changed focus")
+	}
+	mouse(picker.list, tview.MouseScrollDown)
+	if row, _ := picker.list.GetOffset(); row != 0 {
+		t.Fatalf("empty list offset = %d", row)
+	}
+	picker.list.AddItem(tview.NewListItem("short"))
+	mouse(picker.list, tview.MouseScrollDown)
+	if row, _ := picker.list.GetOffset(); row != 0 {
+		t.Fatalf("short list offset = %d", row)
+	}
+	picker.list.Clear()
+	var details strings.Builder
+	for i := range 200 {
+		picker.list.AddItem(tview.NewListItem(fmt.Sprintf("process %d", i)))
+		fmt.Fprintf(&details, "line %d\n", i)
+	}
+	picker.details.SetText(details.String())
+	picker.details.ScrollToBeginning()
+	draw(18)
+	key(tcell.KeyDown)
+	if picker.list.GetCurrentItemIndex() != 1 {
+		t.Fatal("Down did not move the process selection")
+	}
+	for range 220 {
+		mouse(picker.list, tview.MouseScrollDown)
+	}
+	draw(18)
+	_, _, _, height := picker.list.GetInnerRect()
+	if row, _ := picker.list.GetOffset(); row != 200-height || picker.list.GetCurrentItemIndex() != 1 {
+		t.Fatalf("list bottom offset = %d, selected = %d", row, picker.list.GetCurrentItemIndex())
+	}
+	if row, _ := picker.details.GetScrollOffset(); row != 0 {
+		t.Fatalf("list wheel moved details to %d", row)
+	}
+	draw(22)
+	_, _, _, height = picker.list.GetInnerRect()
+	if row, _ := picker.list.GetOffset(); row != 200-height {
+		t.Fatalf("resized list offset = %d", row)
+	}
+	for range 220 {
+		mouse(picker.details, tview.MouseScrollDown)
+	}
+	draw(22)
+	if row, _ := picker.details.GetScrollOffset(); row <= 0 {
+		t.Fatal("details did not scroll")
+	}
+	key(tcell.KeyTab)
+	key(tcell.KeyHome)
+	draw(22)
+	if row, _ := picker.details.GetScrollOffset(); row != 0 {
+		t.Fatalf("details Home offset = %d", row)
+	}
+	key(tcell.KeyBacktab)
+	if row, _ := picker.list.GetOffset(); row != 200-height {
+		t.Fatalf("moving focus to and from details moved list to %d", row)
+	}
+	for range 220 {
+		mouse(picker.list, tview.MouseScrollUp)
+	}
+	if row, _ := picker.list.GetOffset(); row != 0 {
+		t.Fatalf("list top offset = %d", row)
+	}
+
+	picker.processes = []namespaceProcess{{pid: "1"}, {pid: "2"}}
+	picker.selected = &processIdentity{pid: "2"}
+	mouse(picker.actions[1], tview.MouseLeftClick)
+	if !picker.confirming || ui.GetFocus() != picker.service {
+		t.Fatal("narrow footer Attach did not open the confirmation")
+	}
+	picker.service.SetText("/srv/9ofm-test")
+	key(tcell.KeyEnter)
+	if !picker.confirming || picker.cancelLoad != nil {
+		t.Fatal("Enter in the endpoint field submitted the attachment")
+	}
+	key(tcell.KeyEscape)
+	if picker.confirming || explorer.picker == nil {
+		t.Fatal("Escape did not dismiss just the attachment prompt")
+	}
+
+	key(tcell.KeyF4)
+	if !picker.confirming || picker.service.GetText() != "" {
+		t.Fatal("opening the prompt retained the previous endpoint")
+	}
+	key(tcell.KeyEscape)
+	key(tcell.KeyF10)
+	if name, _ := app.pages.GetFrontPage(); name != namespacePage {
+		t.Fatalf("F10 escaped the modal to %s", name)
+	}
+	mouse(picker.actions[2], tview.MouseLeftClick)
+	if !strings.Contains(picker.status.GetText(true), "already active") {
+		t.Fatal("narrow footer Local did not dispatch its action")
+	}
+	mouse(picker.actions[3], tview.MouseLeftClick)
+	if ui.GetFocus() != pane || explorer.active != nil || explorer.picker != nil {
+		t.Fatal("exit did not restore pane focus and the original context")
+	}
+}
