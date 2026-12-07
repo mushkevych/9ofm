@@ -22,10 +22,11 @@ var diffTypeColor = map[model.DiffType]tcell.Color{
 
 // FilePanelController holds the UI objects and data models for populating the File Tree Panel.
 type FilePanelController struct {
-	name       string
-	table      *tview.Table
-	filesystem model.FilesystemSession
-	ftv        *view.FileTreeView
+	name               string
+	table              *tview.Table
+	filesystem         model.FilesystemSession
+	filesystemRevision uint64
+	ftv                *view.FileTreeView
 
 	filterRegex *regexp.Regexp
 	listeners   []ViewOptionChangeListener
@@ -117,6 +118,7 @@ func (c *FilePanelController) GetPwd() string {
 
 func (c *FilePanelController) InstallFilesystem(filesystem model.FilesystemSession, tree *view.FileTreeView) {
 	c.filesystem = filesystem
+	c.filesystemRevision++
 	c.ftv = tree
 	c.table.SetOffset(0, 0)
 	c.table.Select(1, 0)

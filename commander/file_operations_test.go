@@ -1,0 +1,202 @@
+package commander
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	tview "codeberg.org/tslocum/cview"
+	"github.com/gdamore/tcell/v3"
+	"github.com/mushkevych/9ofm/commander/model"
+	"github.com/mushkevych/9ofm/commander/system"
+)
+
+func operationFixture(t *testing.T) (*Application, string, string) {
+	t.Helper()
+	left, right := t.TempDir(), t.TempDir()
+	for _, path := range []string{filepath.Join(left, "left-entry"), filepath.Join(right, "right-entry")} {
+		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app, err := NewApplication(tview.NewApplication(), left, right)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	return app, left, right
+}
+
+func operationModal(t *testing.T, app *Application) *tview.Form {
+	t.Helper()
+	_, front := app.pages.GetFrontPage()
+	modal, ok := front.(*tview.Modal)
+	if !ok {
+		t.Fatal("expected a confirmation dialog")
+	}
+	return modal.GetForm()
+}
+
+func pressOperationButton(app *Application, button *tview.Button) {
+	event := tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone)
+	button.InputHandler()(event, app.tviewApp.SetFocus)
+}
+
+func TestFileOperationsFollowPaneFocus(t *testing.T) {
+	app, _, right := operationFixture(t)
+	leftTable := app.AlphaPanel.GraphicElement().(*tview.Table)
+	rightTable := app.BetaPanel.GraphicElement().(*tview.Table)
+	leftTable.Select(2, 0)
+	rightTable.SetRect(0, 0, 40, 10)
+	click := tcell.NewEventMouse(1, 2, tcell.Button1, tcell.ModNone)
+	rightTable.MouseHandler()(tview.MouseLeftClick, click, app.tviewApp.SetFocus)
+	rightTable.Select(2, 0)
+	if err := app.BottomRow.F2(); err != nil {
+		t.Fatal(err)
+	}
+	form := operationModal(t, app)
+	if got := form.GetFormItem(0).(*tview.InputField).GetText(); got != "right-entry" {
+		t.Fatalf("rename selected %q after focusing the right pane", got)
+	}
+	pressOperationButton(app, form.GetButton(1))
+	if app.tviewApp.GetFocus() != rightTable {
+		t.Fatal("cancel did not restore right pane focus")
+	}
+	if err := app.ToggleActiveFilePanel(); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.BottomRow.F5(); err != nil {
+		t.Fatal(err)
+	}
+	form = operationModal(t, app)
+	if got := form.GetFormItem(0).(*tview.InputField).GetText(); got != filepath.Join(right, "left-entry") {
+		t.Fatalf("copy destination after Tab = %q", got)
+	}
+	pressOperationButton(app, form.GetButton(1))
+}
+
+func TestFileOperationsRejectNavigationAndEmptySelection(t *testing.T) {
+	app, _, _ := operationFixture(t)
+	table := app.AlphaPanel.GraphicElement().(*tview.Table)
+	for _, selection := range []struct {
+		name string
+		row  int
+		want string
+	}{
+		{"parent row", 1, "parent navigation"},
+		{"no entry", 99, "select a file or directory"},
+	} {
+		t.Run(selection.name, func(t *testing.T) {
+			table.Select(selection.row, 0)
+			for _, action := range []func() error{app.BottomRow.F2, app.BottomRow.F5, app.BottomRow.F6, app.BottomRow.F8} {
+				if err := action(); err == nil || !strings.Contains(err.Error(), selection.want) {
+					t.Fatalf("action returned %v, want %q", err, selection.want)
+				}
+			}
+			if page, _ := app.pages.GetFrontPage(); page != mainPage {
+				t.Fatalf("invalid selection opened %s", page)
+			}
+		})
+	}
+	if err := app.BottomRow.F7(); err != nil {
+		t.Fatalf("mkdir required an entry: %v", err)
+	}
+	pressOperationButton(app, operationModal(t, app).GetButton(1))
+}
+
+func TestFileOperationRechecksSourceBeforeConfirmation(t *testing.T) {
+	for _, scenario := range []string{"removed", "replaced", "context changed"} {
+		t.Run(scenario, func(t *testing.T) {
+			app, left, right := operationFixture(t)
+			path := filepath.Join(left, "left-entry")
+			app.AlphaPanel.GraphicElement().(*tview.Table).Select(2, 0)
+			if err := app.BottomRow.F8(); err != nil {
+				t.Fatal(err)
+			}
+			form := operationModal(t, app)
+			want := "recheck operation source"
+			switch scenario {
+			case "removed":
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			case "replaced":
+				saved := filepath.Join(left, "saved")
+				if err := os.Rename(path, saved); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				want = "has been replaced"
+			case "context changed":
+				export := model.NewReadOnlyFilesystemSession(fstest.MapFS{})
+				if err := app.switchFilesystem(export, "/", "/"); err != nil {
+					t.Fatal(err)
+				}
+				if err := app.switchFilesystem(model.NewLocalFilesystemSession(), left, right); err != nil {
+					t.Fatal(err)
+				}
+				want = "filesystem context changed"
+			}
+
+			messages := make(system.EventChannel, 2)
+			oldBus := system.MessageBus
+			system.MessageBus = messages
+			t.Cleanup(func() { system.MessageBus = oldBus })
+			pressOperationButton(app, form.GetButton(0))
+			select {
+			case msg := <-messages:
+				if !strings.Contains(msg.Stderr, want) {
+					t.Fatalf("reported %q, want %q", msg.Stderr, want)
+				}
+			default:
+				t.Fatal("confirmation failed silently")
+			}
+			if scenario != "removed" {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("confirmation modified the live entry: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestMkdirUsesCapturedPaneWithoutSelection(t *testing.T) {
+	app, left, right := operationFixture(t)
+	app.AlphaPanel.GraphicElement().(*tview.Table).Select(99, 0)
+	if err := app.BottomRow.F7(); err != nil {
+		t.Fatal(err)
+	}
+	form := operationModal(t, app)
+	form.GetFormItem(0).(*tview.InputField).SetText("new-directory")
+	app.tviewApp.SetFocus(app.BetaPanel.GraphicElement())
+	pressOperationButton(app, form.GetButton(0))
+	if info, err := os.Stat(filepath.Join(left, "new-directory")); err != nil || !info.IsDir() {
+		t.Fatalf("captured pane did not receive directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(right, "new-directory")); !os.IsNotExist(err) {
+		t.Fatalf("mkdir used the subsequently focused pane: %v", err)
+	}
+}
+
+func TestRemoveUsesCapturedSelection(t *testing.T) {
+	app, left, right := operationFixture(t)
+	table := app.AlphaPanel.GraphicElement().(*tview.Table)
+	table.Select(2, 0)
+	if err := app.BottomRow.F8(); err != nil {
+		t.Fatal(err)
+	}
+	form := operationModal(t, app)
+	table.Select(1, 0)
+	app.tviewApp.SetFocus(app.BetaPanel.GraphicElement())
+	pressOperationButton(app, form.GetButton(0))
+	if _, err := os.Stat(filepath.Join(left, "left-entry")); !os.IsNotExist(err) {
+		t.Fatalf("captured entry was not removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(right, "right-entry")); err != nil {
+		t.Fatalf("remove affected the subsequently focused pane: %v", err)
+	}
+}

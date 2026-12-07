@@ -140,18 +140,18 @@ func (app *Application) buildLayout() error {
 	app.tviewApp.SetRoot(app.pages, true)
 	app.tviewApp.EnableMouse(true)
 
-	app.activeFilePanel = app.AlphaPanel
 	app.tviewApp.SetAfterFocusFunc(func(focus tview.Primitive) {
 		switch focus {
 		case app.AlphaPanel.GraphicElement():
 			app.activeFilePanel = app.AlphaPanel
+			app.BottomRow.SetFilePanels(app.AlphaPanel, app.BetaPanel)
 		case app.BetaPanel.GraphicElement():
 			app.activeFilePanel = app.BetaPanel
+			app.BottomRow.SetFilePanels(app.BetaPanel, app.AlphaPanel)
 		}
 	})
 	app.BottomRow.SetFileActions(app.openFileViewer, app.openFileEditor)
 	app.tviewApp.SetFocus(app.AlphaPanel.GraphicElement())
-	app.BottomRow.SetFilePanels(app.AlphaPanel, app.BetaPanel)
 	return nil
 }
 
@@ -220,12 +220,9 @@ func (app *Application) registerGlobalKeymaps() error {
 
 // ToggleActiveFilePanel switches between the two file panels
 func (app *Application) ToggleActiveFilePanel() (err error) {
-	v := app.tviewApp.GetFocus()
-	if v == nil || v == app.AlphaPanel.GraphicElement() {
-		app.BottomRow.SetFilePanels(app.BetaPanel, app.AlphaPanel)
+	if app.activeFilePanel == app.AlphaPanel {
 		app.tviewApp.SetFocus(app.BetaPanel.GraphicElement())
 	} else {
-		app.BottomRow.SetFilePanels(app.AlphaPanel, app.BetaPanel)
 		app.tviewApp.SetFocus(app.AlphaPanel.GraphicElement())
 	}
 
