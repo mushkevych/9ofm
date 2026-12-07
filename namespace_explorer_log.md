@@ -53,3 +53,12 @@ The Plan 9-only `9ofm-export` command publishes an explicit subtree with native 
 - The 9front AMD64 native helper suite verified two independent mounts, write-open and create refusal, root opt-in, permission denial, name collisions, and cleanup. The existing `TestReadOnlyNamespaceExport` probe also passed.
 - A native serial smoke test manually attached to both published endpoints and showed their distinct markers in both panes. After returning to the local panes, a separate shutdown check sent an interrupt with a client still mounted. The helper exited cleanly, its endpoint disappeared, and the client could no longer read its export.
 - In the existing 9ofm binary, Ctrl+L issued while the process list was still loading had to be retried once loading finished. F10 Quit deadlocked in the serial harness. Both observations concern the existing application. Graphical Rio, Drawterm, and `vt` were unverified for this increment.
+
+## Increment 10b · December 7, 2026
+
+The publisher records its startup PID, service owner, claimed target PID, export root, creation time, lifetime, and read-only intent. It creates the registration exclusively with owner-only permissions and holds it open for removal on close. The Context Viewer checks bounded records against native service metadata, shows available endpoints and unverified PID claims, and fills the editable endpoint field when the operator chooses a registration. Attachment still requires F4 or Confirm.
+
+- macOS ARM64 `go test ./...` and the application build and version command passed. The Plan 9 AMD64 application, publisher, and test binaries cross-built.
+- On 9front AMD64 in QEMU, the registry and publisher suites passed. They covered two simultaneous exports with distinct roots, absent and replaced services, malformed and oversized records, collisions, read and write permission denial, and cleanup of services and registrations. The existing read-only export probe and the full commander suite passed.
+- The 9front serial smoke test discovered both publishers, selected each registration and confirmed with F4, restored the local panes, and attached to a manually entered `srvfs -R` endpoint. Interrupting the publishers removed both registrations and services. The default publisher PID matched the PID reported by rc.
+- Ctrl+L during process-list loading and the serial F10 Quit deadlock remain open. Graphical Rio, Drawterm, and `vt` were unverified.

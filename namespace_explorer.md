@@ -86,7 +86,7 @@ Unavailable actions remain visibly disabled with an explanation; F7 must not run
 
 ## Increment scopes
 
-### Completed increments (1–9 and 10a)
+### Completed increments (1–10)
 
 See [namespace_explorer_log.md](namespace_explorer_log.md) for implementation and validation records.
 
@@ -106,15 +106,11 @@ See [namespace_explorer_log.md](namespace_explorer_log.md) for implementation an
 
 10a. **Publish a cooperative read-only export.** The Plan 9 `9ofm-export` helper publishes a directory from the caller's namespace and prints its manual attachment endpoint. It reserves the service name exclusively and holds it until the publisher stops. Exporting the namespace root requires explicit opt-in.
 
-### Pending increments (10b–12)
+10b. **Register and discover cooperative exports.** The helper registers its endpoint for the publisher lifetime. The Context Viewer offers discovered endpoints in the F4 prompt and labels PID claims as unverified.
+
+### Pending increments (11–12)
 
 Complete the following in order, with a separate commit per increment. Each increment should leave the application usable and independently testable. Keep unimplemented actions visibly unavailable rather than providing stub actions that appear to succeed.
-
-#### Increment 10b — Export registration and discovery
-
-- Add a documented registration format with endpoint, publisher identity, claimed target identity, export root, creation and lifetime metadata, and read-only intent. Treat registrations as untrusted data, restrict write permissions, and handle registration name collisions.
-- Show discovered endpoints in the Context Viewer and label PID associations as unverified claims. Keep manual endpoint entry and explicit attachment confirmation available.
-- **Acceptance:** Discover multiple exports with distinct roots. Exercise stale, unavailable, and malformed registrations, permission denial, registration collisions, and cleanup. Verify that manual attachment and the existing native export probe still pass.
 
 #### Increment 11 — Attachment validation and lifecycle
 
@@ -157,8 +153,27 @@ Run the helper from the cooperating namespace. Choose a directory whose contents
 ./9ofm-export 9ofm-example /path/to/tree
 ```
 
-The helper prints `/srv/9ofm-example`. Supply `-allow-root` before the name to opt in to exporting `/`. Use a distinct name for each publisher. The native alternative is `srvfs -R 9ofm-example /path/to/tree`.
+The helper prints `/srv/9ofm-example`. Supply `-allow-root` before the name to opt in to exporting `/`. The claimed target PID defaults to the publisher’s startup PID. Use `-target-pid pid` to supply another claim. The helper always exports from its own inherited namespace. Use a distinct name for each publisher. The native alternative is `srvfs -R 9ofm-example /path/to/tree`, with manual endpoint entry.
 
-Open the Context Viewer with `Ctrl+N`. Select the helper's PID and press `F3` or `Enter` to inspect it. Press `F4`, enter the printed endpoint, and press `F4` again or activate Confirm. Both panes start at the export root. The association between the selected PID and endpoint is operator-assigned. When the viewer has loaded its process list, press `Ctrl+L` to restore the local paths.
+Open the Context Viewer with `Ctrl+N`, select the PID you want to associate with the export, and press `F3` or `Enter` to inspect it. Press `F4` to see registered exports. Tab from the endpoint field to the list and use the arrow keys and Enter to copy an endpoint into the field, or click an export. You can also type or replace the endpoint directly. Press `F4` again or activate Confirm to attach. Both panes start at the export root. The registration’s claimed PID and the association chosen in the viewer are both unverified. After the process list loads, press `Ctrl+L` to restore the local paths.
 
-Stop a foreground helper with the terminal interrupt. For a background helper, use its PID to send an interrupt note with `echo interrupt >/proc/publisher-pid/note`. The helper stops its exporter and its service entry is removed on close.
+Stop a foreground helper with the terminal interrupt. For a background helper, send an interrupt with `echo interrupt >/proc/publisher-pid/note`. The helper stops its exporter. Its registration and service are removed on descriptor close.
+
+### Registration format
+
+The publisher creates `/tmp/9ofm-export-registration-<service-name>` in its namespace. Discovery requires a shared view of that directory and the matching `/srv` registry. Both entries are created exclusively with mode `0600` and remove-on-close. An existing entry causes publication to fail and is preserved.
+
+A registration is a UTF-8 JSON object, at most 4096 bytes. Version 1 includes these fields.
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Format version, currently `1`. |
+| `endpoint` | Single-entry `/srv/name` path matching the registration filename. |
+| `publisher_pid`, `publisher_user` | Startup PID and service owner reported by the publisher. |
+| `target_pid` | Unverified claimed target PID. |
+| `root` | Absolute, cleaned path to the published directory in the publisher’s namespace. |
+| `created`, `lifetime` | RFC 3339 creation time and `"publisher"` lifetime. |
+| `read_only` | Read-only intent, currently `true`. |
+| `service_qid` | Numeric Qid path of the posted service, used to skip registrations for removed or replaced entries. |
+
+Discovery skips unreadable, malformed, or stale records. It checks owner-only permissions and compares the recorded service Qid and owner to native service metadata. These checks are used to select suggestions. The endpoint, root, read-only intent, and PID claims remain untrusted. Discovery does not mount the service or read the claimed root. Explicit attachment uses the existing isolated read-only session.

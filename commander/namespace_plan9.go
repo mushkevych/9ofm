@@ -10,6 +10,7 @@ import (
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
+	"github.com/mushkevych/9ofm/internal/exportregistry"
 )
 
 type namespaceExplorer struct {
@@ -28,38 +29,41 @@ const (
 )
 
 type namespacePicker struct {
-	explorer     *namespaceExplorer
-	list         *namespaceProcessList
-	processes    []namespaceProcess
-	visible      []namespaceProcess
-	cursor       processIdentity
-	prompt       bool
-	filter       *tview.InputField
-	count        *tview.TextView
-	scanning     bool
-	cancelScan   context.CancelFunc
-	detail       processIdentity
-	details      *tview.TextView
-	viewToggle   *tview.Button
-	groupToggle  *tview.Button
-	grouping     bool
-	groupScan    bool
-	groups       map[processIdentity]int
-	cancelGroups context.CancelFunc
-	comparing    bool
-	detailView   int
-	detailText   [namespaceViewCount]string
-	detailScroll [namespaceViewCount][2]int
-	service      *tview.InputField
-	actions      []*tview.Button
-	confirming   bool
-	status       *tview.TextView
-	previous     tview.Primitive
-	selected     *processIdentity
-	ctx          context.Context
-	close        context.CancelFunc
-	cancelRead   context.CancelFunc
-	cancelLoad   context.CancelFunc
+	explorer        *namespaceExplorer
+	list            *namespaceProcessList
+	processes       []namespaceProcess
+	visible         []namespaceProcess
+	cursor          processIdentity
+	prompt          bool
+	filter          *tview.InputField
+	count           *tview.TextView
+	scanning        bool
+	cancelScan      context.CancelFunc
+	detail          processIdentity
+	details         *tview.TextView
+	viewToggle      *tview.Button
+	groupToggle     *tview.Button
+	grouping        bool
+	groupScan       bool
+	groups          map[processIdentity]int
+	cancelGroups    context.CancelFunc
+	comparing       bool
+	detailView      int
+	detailText      [namespaceViewCount]string
+	detailScroll    [namespaceViewCount][2]int
+	body            *tview.Flex
+	exports         *tview.List
+	cancelDiscovery context.CancelFunc
+	service         *tview.InputField
+	actions         []*tview.Button
+	confirming      bool
+	status          *tview.TextView
+	previous        tview.Primitive
+	selected        *processIdentity
+	ctx             context.Context
+	close           context.CancelFunc
+	cancelRead      context.CancelFunc
+	cancelLoad      context.CancelFunc
 }
 
 func (app *Application) addNamespaceHeader() {
@@ -105,9 +109,11 @@ func (e *namespaceExplorer) closePicker() {
 }
 
 func (p *namespacePicker) moveFocus(back bool) {
-	fields := []tview.Primitive{p.list.List, p.details, p.filter}
+	fields := []tview.Primitive{p.list.List, p.filter}
 	if p.confirming {
-		fields = append(fields, p.service)
+		fields = append(fields, p.service, p.exports)
+	} else {
+		fields = []tview.Primitive{p.list.List, p.details, p.filter}
 	}
 	for _, button := range p.actions {
 		fields = append(fields, button)
@@ -134,6 +140,8 @@ func (p *namespacePicker) handleKey(key tcell.Key) bool {
 			p.runAction(tcell.KeyF3)
 		} else if p.filter.HasFocus() {
 			p.explorer.app.tviewApp.SetFocus(p.list.List)
+		} else if p.confirming && p.exports.HasFocus() {
+			p.chooseExport(p.exports.GetCurrentItem())
 		} else {
 			return p.service.HasFocus()
 		}
@@ -217,16 +225,20 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 		picker.status.SetText(e.readError.Error())
 	}
 
-	body := tview.NewFlex()
-	body.AddItem(picker.list, 0, 1, true)
-	body.AddItem(picker.details, 0, 2, false)
+	picker.exports = tview.NewList()
+	picker.exports.SetBorder(true)
+	picker.exports.SetTitle("Exports · Enter to choose")
+	picker.exports.SetSelectedFunc(func(_ int, item *tview.ListItem) { picker.chooseExport(item) })
+	picker.body = tview.NewFlex()
+	picker.body.AddItem(picker.list, 0, 1, true)
+	picker.body.AddItem(picker.details, 0, 2, false)
 	page := tview.NewFlex()
 	page.SetDirection(tview.FlexRow)
 	page.SetBorder(true)
 	page.SetTitle("Context Viewer")
 	page.AddItem(picker.filter, 1, 0, false)
 	page.AddItem(picker.count, 1, 0, false)
-	page.AddItem(body, 0, 1, true)
+	page.AddItem(picker.body, 0, 1, true)
 	page.AddItem(picker.service, 1, 0, false)
 	page.AddItem(picker.status, 2, 0, false)
 	for _, row := range [][]struct {
@@ -534,6 +546,9 @@ func (p *namespacePicker) stopLoad() {
 func (p *namespacePicker) dismissAttach() {
 	if p.confirming {
 		p.confirming = false
+		p.cancelDiscovery()
+		p.body.RemoveItem(p.exports)
+		p.body.AddItem(p.details, 0, 2, false)
 		p.service.SetVisible(false)
 		p.actions[1].SetLabel("F4 Attach")
 		p.explorer.app.tviewApp.SetFocus(p.list.List)
@@ -551,12 +566,13 @@ func (p *namespacePicker) attachAction() {
 		p.service.SetText("")
 		p.service.SetVisible(true)
 		p.actions[1].SetLabel("F4 Confirm")
-		p.status.SetText("PID " + p.selected.pid + " · F4 confirms attachment.")
+		p.discoverExports()
+		p.status.SetText("PID " + p.selected.pid + " association unverified. F4 confirms.")
 		p.explorer.app.tviewApp.SetFocus(p.service)
 		return
 	}
 	service := strings.TrimSpace(p.service.GetText())
-	if !exportServicePath(service) {
+	if !exportregistry.ServicePath(service) {
 		p.status.SetText("Enter a read-only service path of the form /srv/name.")
 		return
 	}
@@ -567,6 +583,49 @@ func (p *namespacePicker) attachAction() {
 	identity := *p.selected
 	p.status.SetText("Opening " + service + "…")
 	go p.openExport(ctx, identity, service)
+}
+
+func (p *namespacePicker) discoverExports() {
+	p.body.RemoveItem(p.details)
+	p.body.AddItem(p.exports, 0, 2, false)
+	p.exports.Clear()
+	p.exports.AddItem(tview.NewListItem("Scanning registrations…"))
+	ctx, cancel := context.WithCancel(p.ctx)
+	p.cancelDiscovery = cancel
+	go func() {
+		records, err := exportregistry.Discover(ctx)
+		p.update(ctx, func() {
+			p.showExports(records, err)
+		})
+	}()
+}
+
+func (p *namespacePicker) showExports(records []exportregistry.Record, err error) {
+	p.exports.Clear()
+	if err != nil {
+		p.exports.AddItem(tview.NewListItem("Registration scan unavailable"))
+		return
+	}
+	if len(records) == 0 {
+		p.exports.AddItem(tview.NewListItem("No available registrations"))
+		return
+	}
+	for _, record := range records {
+		item := tview.NewListItem(tview.Escape(record.Endpoint))
+		item.SetSecondaryText(tview.Escape(fmt.Sprintf("PID %d unverified · %s", record.TargetPID, record.Root)))
+		item.SetReference(record.Endpoint)
+		p.exports.AddItem(item)
+	}
+}
+
+func (p *namespacePicker) chooseExport(item *tview.ListItem) {
+	if item == nil {
+		return
+	}
+	if endpoint, ok := item.GetReference().(string); ok {
+		p.service.SetText(endpoint)
+		p.explorer.app.tviewApp.SetFocus(p.service)
+	}
 }
 
 func (p *namespacePicker) openExport(ctx context.Context, process processIdentity, service string) {
@@ -608,7 +667,7 @@ func (p *namespacePicker) openExport(ctx context.Context, process processIdentit
 			e.local = [2]string{e.app.AlphaPanel.GetPwd(), e.app.BetaPanel.GetPwd()}
 		}
 		e.active, e.readError = export, nil
-		header := "Namespace: PID " + process.pid + " (read-only)"
+		header := "Namespace: PID " + process.pid + " (read-only, unverified)"
 		e.header.SetLabel(header + "  [Ctrl+N]")
 		export.onFailure = func(err error) {
 			e.readError = err

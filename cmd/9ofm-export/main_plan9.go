@@ -10,26 +10,29 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
+
+	"github.com/mushkevych/9ofm/internal/exportregistry"
 )
 
-const removeOnClose = 0x40 // Plan 9 ORCLOSE.
+// Plan 9's Go runtime uses several PIDs. Package initialization runs on the startup thread.
+var publisherPID = os.Getpid()
 
 func main() {
 	allowRoot := flag.Bool("allow-root", false, "allow exporting the whole namespace root")
+	targetPID := flag.Int("target-pid", publisherPID, "unverified target PID claim (default: publisher PID)")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "usage: 9ofm-export [-allow-root] name directory")
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: 9ofm-export [-allow-root] [-target-pid pid] name directory")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	if flag.NArg() != 2 {
+	if flag.NArg() != 2 || *targetPID <= 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	err := publish(ctx, flag.Arg(0), flag.Arg(1), *allowRoot, os.Stdout)
+	err := publish(ctx, flag.Arg(0), flag.Arg(1), *allowRoot, *targetPID, os.Stdout)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "9ofm-export:", err)
@@ -66,8 +69,9 @@ func exportRoot(path string, allowRoot bool) (string, error) {
 	return root, nil
 }
 
-func publish(ctx context.Context, name, path string, allowRoot bool, output io.Writer) error {
-	if name == "" || strings.TrimSpace(name) != name || name == "." || name == ".." || strings.ContainsAny(name, "/\x00\r\n") {
+func publish(ctx context.Context, name, path string, allowRoot bool, targetPID int, output io.Writer) error {
+	endpoint := "/srv/" + name
+	if !exportregistry.ServicePath(endpoint) {
 		return fmt.Errorf("expected a single service name under /srv")
 	}
 	root, err := exportRoot(path, allowRoot)
@@ -82,9 +86,8 @@ func publish(ctx context.Context, name, path string, allowRoot bool, output io.W
 		return fmt.Errorf("/srv is not a Plan 9 service registry")
 	}
 
-	endpoint := "/srv/" + name
 	// Remove the entry through its descriptor so cleanup cannot remove a replacement with the same name.
-	post, err := os.OpenFile(endpoint, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_CLOEXEC|removeOnClose, 0600)
+	post, err := os.OpenFile(endpoint, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_CLOEXEC|exportregistry.RemoveOnClose, 0600)
 	if err != nil {
 		return fmt.Errorf("reserve %s: %w", endpoint, err)
 	}
@@ -110,7 +113,12 @@ func publish(ctx context.Context, name, path string, allowRoot bool, output io.W
 	_, err = fmt.Fprint(post, client.Fd())
 	_ = client.Close()
 	if err == nil {
-		_, err = fmt.Fprintln(output, endpoint)
+		var registration *os.File
+		registration, err = exportregistry.Register(endpoint, root, publisherPID, targetPID)
+		if err == nil {
+			defer registration.Close()
+			_, err = fmt.Fprintln(output, endpoint)
+		}
 	}
 	if err != nil {
 		cancel()

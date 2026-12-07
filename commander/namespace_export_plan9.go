@@ -9,12 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/mushkevych/9ofm/commander/model"
+	"github.com/mushkevych/9ofm/internal/exportregistry"
 )
 
 const namespaceHelperArg = "--9ofm-namespace-helper"
@@ -44,11 +44,6 @@ func (m exportMetadata) IsDir() bool        { return m.FileMode.IsDir() }
 func (m exportMetadata) ModTime() time.Time { return time.Unix(int64(m.Dir.Mtime), 0) }
 func (m exportMetadata) Sys() any           { return &m.Dir }
 
-func exportServicePath(service string) bool {
-	name, ok := strings.CutPrefix(service, "/srv/")
-	return ok && name != "." && !strings.Contains(name, "/") && fs.ValidPath(name)
-}
-
 type namespaceExport struct {
 	cmd       *exec.Cmd
 	in        *json.Encoder
@@ -60,7 +55,7 @@ type namespaceExport struct {
 }
 
 func startNamespaceExport(service string) (*namespaceExport, error) {
-	if !exportServicePath(service) {
+	if !exportregistry.ServicePath(service) {
 		return nil, fmt.Errorf("enter a service path of the form /srv/name")
 	}
 	executable, err := os.Executable()
@@ -202,7 +197,7 @@ func (e *namespaceExport) ReadDir(name string) ([]fs.DirEntry, error) {
 }
 
 func RunNamespaceHelper(args []string) bool {
-	if len(args) != 3 || args[0] != namespaceHelperArg || !exportServicePath(args[1]) {
+	if len(args) != 3 || args[0] != namespaceHelperArg || !exportregistry.ServicePath(args[1]) {
 		return false
 	}
 	encoder := json.NewEncoder(os.Stdout)

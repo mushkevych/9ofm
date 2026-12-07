@@ -8,6 +8,7 @@ import (
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
 	"github.com/gdamore/tcell/v3/vt"
+	"github.com/mushkevych/9ofm/internal/exportregistry"
 )
 
 func TestNamespacePickerActionsAndScrolling(t *testing.T) {
@@ -175,6 +176,15 @@ func TestNamespacePickerActionsAndScrolling(t *testing.T) {
 	mouse(picker.actions[1], tview.MouseLeftClick)
 	if !picker.confirming || ui.GetFocus() != picker.service {
 		t.Fatal("narrow footer Attach did not open the confirmation")
+	}
+	picker.showExports([]exportregistry.Record{{Endpoint: "/srv/registered", TargetPID: 42, Root: "/registered-root"}}, nil)
+	if item := picker.exports.GetItem(0); !strings.Contains(item.GetSecondaryText(), "PID 42 unverified") {
+		t.Fatal("registered PID claim lacks an unverified label")
+	}
+	key(tcell.KeyTab)
+	key(tcell.KeyCtrlM)
+	if picker.service.GetText() != "/srv/registered" || !picker.confirming || picker.cancelLoad != nil {
+		t.Fatal("choosing a registration should only prefill the endpoint")
 	}
 	picker.service.SetText("/srv/9ofm-test")
 	key(tcell.KeyEnter)
