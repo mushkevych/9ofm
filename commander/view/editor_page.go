@@ -9,13 +9,15 @@ import (
 
 type EditorPage struct {
 	*tview.Box
-	viewport                                                        *editorViewport
-	title                                                           string
-	status                                                          string
-	query                                                           string
-	search                                                          func(string, func(string))
-	replace                                                         func(string, func(string, string))
-	searchButton, replaceButton, nextButton, prevButton, exitButton *tview.Button
+	viewport                                                                    *editorViewport
+	title                                                                       string
+	status                                                                      string
+	query                                                                       string
+	search                                                                      func(string, func(string))
+	replace                                                                     func(string, func(string, string))
+	save                                                                        func()
+	saveUnavailable                                                             bool
+	saveButton, searchButton, replaceButton, nextButton, prevButton, exitButton *tview.Button
 }
 
 func NewEditorPage(text string, exit func()) *EditorPage {
@@ -44,6 +46,26 @@ func NewFileEditor(path, text string, search func(string, func(string)), replace
 	page.replaceButton = tview.NewButton("F4: REPLACE")
 	page.replaceButton.SetSelectedFunc(page.openReplace)
 	return page, nil
+}
+
+func (p *EditorPage) SetSaveAction(save func(), unavailable error) {
+	p.save = save
+	if unavailable != nil {
+		p.saveUnavailable = true
+		return
+	}
+	p.saveButton = tview.NewButton("F2: SAVE")
+	p.saveButton.SetSelectedFunc(save)
+}
+
+func (p *EditorPage) EditedBytes() []byte {
+	return p.viewport.view.Buf.Bytes(p.viewport.edit.crlf)
+}
+
+func (p *EditorPage) MarkSaved() {
+	p.viewport.edit.baseline = []byte(p.viewport.view.Buf.String())
+	p.viewport.edit.dirty = false
+	p.status = "Saved"
 }
 
 func (p *EditorPage) Dirty() bool {
@@ -87,6 +109,11 @@ func newEditorPage(title, text string, exit func()) *EditorPage {
 		switch event.Key() {
 		case tcell.KeyEscape, tcell.KeyF10:
 			exit()
+			return nil
+		case tcell.KeyF2, tcell.KeyCtrlS:
+			if page.save != nil {
+				page.save()
+			}
 			return nil
 		}
 		if event.Key() == tcell.KeyF4 && page.replace != nil {
@@ -162,11 +189,21 @@ func (p *EditorPage) SetRect(x, y, width, height int) {
 		if width >= 8 && width < 13 {
 			exitLabel = "EXIT"
 		}
-		remaining := width - len(exitLabel)
-		for i, button := range p.footerOptions() {
-			if i == 0 {
-				button.SetLabel(searchLabel)
+		if p.saveButton != nil {
+			p.saveButton.SetLabel("F2: SAVE")
+			if width < 27 {
+				p.saveButton.SetLabel("SAVE")
+				searchLabel = "FIND"
+				if width >= 8 {
+					exitLabel = "EXIT"
+				} else if width >= 5 {
+					exitLabel = "×"
+				}
 			}
+		}
+		p.searchButton.SetLabel(searchLabel)
+		remaining := width - len([]rune(exitLabel))
+		for _, button := range p.footerOptions() {
 			size := len(button.GetLabel())
 			if size > remaining {
 				button.SetRect(x, footerY, 0, rowHeight)
@@ -192,6 +229,9 @@ func (p *EditorPage) Draw(screen tcell.Screen) {
 	}
 	if height > 1 {
 		title := p.title
+		if p.saveUnavailable {
+			title = "[SAVE UNAVAILABLE] " + title
+		}
 		if p.status != "" {
 			title = p.status + " — " + title
 		}
@@ -227,6 +267,9 @@ func (p *EditorPage) footerButtons() []*tview.Button {
 func (p *EditorPage) footerOptions() []*tview.Button {
 	if p.searchButton == nil {
 		return nil
+	}
+	if p.saveButton != nil {
+		return []*tview.Button{p.saveButton, p.searchButton, p.replaceButton, p.nextButton, p.prevButton}
 	}
 	if p.replaceButton != nil {
 		return []*tview.Button{p.searchButton, p.replaceButton, p.nextButton, p.prevButton}

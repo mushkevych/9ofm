@@ -228,18 +228,54 @@ func (c *FilePanelController) GetSelectedFileNode() *model.FileNode {
 	return node
 }
 
-func (c *FilePanelController) ReadSelectedFile(limit int64, editing bool) (string, []byte, error) {
-	node := c.GetSelectedFileNode()
-	if node == nil {
-		return "", nil, fmt.Errorf("select a file")
-	}
-	path := node.AbsPath()
-	if editing {
-		data, err := c.filesystem.ReadEditorFile(path, limit)
-		return path, data, err
+func (c *FilePanelController) ReadSelectedFile(limit int64) (string, []byte, error) {
+	path, err := c.selectedPath()
+	if err != nil {
+		return "", nil, err
 	}
 	data, err := c.filesystem.ReadViewerFile(path, limit)
 	return path, data, err
+}
+
+func (c *FilePanelController) OpenSelectedEditorFile(limit int64) (string, *model.EditorFile, []byte, error) {
+	path, err := c.selectedPath()
+	if err != nil {
+		return "", nil, nil, err
+	}
+	file, data, err := c.filesystem.OpenEditorFile(path, limit)
+	return path, file, data, err
+}
+
+func (c *FilePanelController) selectedPath() (string, error) {
+	node := c.GetSelectedFileNode()
+	if node == nil {
+		return "", fmt.Errorf("select a file")
+	}
+	return node.AbsPath(), nil
+}
+
+func (c *FilePanelController) RefreshKeepingSelection() error {
+	selected := c.GetSelectedFileNode()
+	row, column := c.table.GetSelection()
+	tree, err := c.filesystem.ReadFileTree(c.GetPwd())
+	if err != nil {
+		return err
+	}
+	c.ftv.ModelTree = tree
+	if err := c.Render(); err != nil {
+		return err
+	}
+	if selected != nil {
+		for i := 1; i < c.table.GetRowCount(); i++ {
+			node, _ := c.table.GetCell(i, 0).Reference.(*model.FileNode)
+			if node != nil && node.AbsPath() == selected.AbsPath() {
+				c.table.Select(i, max(0, column))
+				return nil
+			}
+		}
+	}
+	c.table.Select(max(1, min(row, c.table.GetRowCount()-1)), max(0, column))
+	return nil
 }
 
 // IsVisible indicates if the file tree controller is currently initialized

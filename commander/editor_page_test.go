@@ -3,6 +3,7 @@ package commander
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"testing/fstest"
 
@@ -188,9 +189,6 @@ func TestF4EditorExitAndPermissions(t *testing.T) {
 	if !editor.Dirty() {
 		t.Fatal("typing did not mark the page modified")
 	}
-	key(tcell.KeyCtrlS, "")
-	key(tcell.KeyF2, "")
-	checkPage(fileEditorPage)
 	key(tcell.KeyF10, "")
 	checkPage(viewerDialogPage)
 	key(tcell.KeyEnter, "")
@@ -200,7 +198,11 @@ func TestF4EditorExitAndPermissions(t *testing.T) {
 	}
 	key(tcell.KeyEscape, "")
 	dialog := checkPage(viewerDialogPage).(*viewerDialog)
-	dialog.SetFocus(0)
+	discard := 0
+	if app.editorFile.SaveUnavailable() == nil {
+		discard = 1
+	}
+	dialog.SetFocus(discard)
 	ui.SetFocus(dialog)
 	key(tcell.KeyEnter, "")
 	checkPage(mainPage)
@@ -248,4 +250,133 @@ func TestF4EditorExitAndPermissions(t *testing.T) {
 	pane.Select(2, 0)
 	key(tcell.KeyF4, "")
 	checkPage(viewerDialogPage)
+}
+
+func TestF4SaveRoutesAndConflicts(t *testing.T) {
+	t.Setenv("9OFM_VIEW_MAX_BYTES", "64")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "source")
+	if err := os.WriteFile(path, []byte("原文\r\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	ui := tview.NewApplication()
+	app, err := NewApplication(ui, dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	pane := app.AlphaPanel.GraphicElement().(*tview.Table)
+	pane.Select(2, 0)
+	key := func(k tcell.Key, str string, mod tcell.ModMask) {
+		event := tcell.NewEventKey(k, str, mod)
+		if event = ui.GetInputCapture()(event); event != nil {
+			ui.GetFocus().InputHandler()(event, ui.SetFocus)
+		}
+	}
+	checkPage := func(want string) tview.Primitive {
+		t.Helper()
+		name, page := app.pages.GetFrontPage()
+		if name != want {
+			t.Fatalf("front page = %q, want %q", name, want)
+		}
+		return page
+	}
+	checkDisk := func(want string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != want {
+			t.Fatalf("source = %q, %v; want %q", got, err, want)
+		}
+	}
+
+	key(tcell.KeyF4, "", tcell.ModNone)
+	editor := checkPage(fileEditorPage).(*view.EditorPage)
+	editor.SetRect(0, 0, 80, 8)
+	key(tcell.KeyRune, "A", tcell.ModNone)
+	if app.editorFile.SaveUnavailable() != nil {
+		if runtime.GOOS != "plan9" {
+			t.Skipf("save unavailable on test filesystem: %v", app.editorFile.SaveUnavailable())
+		}
+		key(tcell.KeyF2, "", tcell.ModNone)
+		checkPage(viewerDialogPage)
+		key(tcell.KeyEscape, "", tcell.ModNone)
+		checkPage(fileEditorPage)
+		if !editor.Dirty() {
+			t.Fatal("unsupported save lost changes")
+		}
+		checkDisk("原文\r\n")
+		key(tcell.KeyF10, "", tcell.ModNone)
+		dialog := checkPage(viewerDialogPage).(*viewerDialog)
+		if got := dialog.GetForm().GetButtonCount(); got != 2 {
+			t.Fatalf("unsupported save offered %d exit choices", got)
+		}
+		return
+	}
+
+	key(tcell.KeyF2, "", tcell.ModNone)
+	checkDisk("A原文\r\n")
+	if editor.Dirty() {
+		t.Fatal("F2 did not mark the saved version clean")
+	}
+	if node := app.AlphaPanel.GetSelectedFileNode(); node.AbsPath() != path || node.Data.FileInfo.Size != int64(len("A原文\r\n")) {
+		t.Fatalf("refresh lost selection or size: %v", node)
+	}
+	key(tcell.KeyCtrlZ, "", tcell.ModCtrl)
+	if !editor.Dirty() {
+		t.Fatal("undo crossed the save baseline without marking the buffer dirty")
+	}
+	key(tcell.KeyCtrlY, "", tcell.ModCtrl)
+	if editor.Dirty() {
+		t.Fatal("redo to the saved bytes did not clear the dirty flag")
+	}
+
+	key(tcell.KeyRune, "B", tcell.ModNone)
+	key(tcell.KeyCtrlS, "", tcell.ModCtrl)
+	checkDisk("AB原文\r\n")
+	key(tcell.KeyRune, "C", tcell.ModNone)
+	event := tcell.NewEventMouse(1, 7, tcell.ButtonNone, tcell.ModNone)
+	consumed, _ := editor.MouseHandler()(tview.MouseLeftClick, event, ui.SetFocus)
+	if !consumed {
+		t.Fatal("save button did not handle the click")
+	}
+	checkDisk("ABC原文\r\n")
+	key(tcell.KeyRune, "D", tcell.ModNone)
+	key(tcell.KeyEscape, "", tcell.ModNone)
+	dialog := checkPage(viewerDialogPage).(*viewerDialog)
+	dialog.SetFocus(0)
+	ui.SetFocus(dialog)
+	key(tcell.KeyEnter, "", tcell.ModNone)
+	checkPage(mainPage)
+	checkDisk("ABCD原文\r\n")
+	if ui.GetFocus() != pane {
+		t.Fatal("save-and-exit did not restore pane focus")
+	}
+
+	key(tcell.KeyF3, "", tcell.ModNone)
+	checkPage(fileViewerPage)
+	key(tcell.KeyF2, "", tcell.ModNone)
+	key(tcell.KeyCtrlS, "", tcell.ModCtrl)
+	checkPage(fileViewerPage)
+	key(tcell.KeyEscape, "", tcell.ModNone)
+	checkDisk("ABCD原文\r\n")
+
+	key(tcell.KeyF4, "", tcell.ModNone)
+	editor = checkPage(fileEditorPage).(*view.EditorPage)
+	editor.SetRect(0, 0, 80, 8)
+	key(tcell.KeyRune, "E", tcell.ModNone)
+	if err := os.WriteFile(path, []byte("external"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	key(tcell.KeyEscape, "", tcell.ModNone)
+	dialog = checkPage(viewerDialogPage).(*viewerDialog)
+	dialog.SetFocus(0)
+	ui.SetFocus(dialog)
+	key(tcell.KeyEnter, "", tcell.ModNone)
+	checkPage(viewerDialogPage)
+	key(tcell.KeyEscape, "", tcell.ModNone)
+	checkPage(fileEditorPage)
+	if !editor.Dirty() || string(editor.EditedBytes()) != "EABCD原文\r\n" {
+		t.Fatal("failed save-and-exit lost buffered changes")
+	}
+	checkDisk("external")
 }

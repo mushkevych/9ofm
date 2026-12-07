@@ -14,6 +14,7 @@ import (
 
 type editBuffer struct {
 	baseline []byte
+	crlf     bool
 	dirty    bool
 	status   func(string)
 }
@@ -28,7 +29,7 @@ func (v *editorViewport) enableEditing(original string, status func(string)) err
 	if buffer.SaveString(crlf) != original {
 		return fmt.Errorf("the file has mixed or unsupported line endings")
 	}
-	v.edit = &editBuffer{baseline: []byte(baseline), status: status}
+	v.edit = &editBuffer{baseline: []byte(baseline), crlf: crlf, status: status}
 	buffer.Settings["tabstospaces"] = false
 	buffer.Settings["keepautoindent"] = true
 	v.view.Readonly = false

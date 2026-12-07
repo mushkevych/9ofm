@@ -2,6 +2,7 @@ package model
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -27,17 +28,6 @@ func (s FilesystemSession) ReadViewerFile(logicalPath string, limit int64) ([]by
 	return reader.ReadViewerFile(filesystemPath(path.Clean(logicalPath)), limit)
 }
 
-func (s FilesystemSession) ReadEditorFile(logicalPath string, limit int64) ([]byte, error) {
-	root, ok := s.root.(fsDirectoryReader)
-	if s.ReadOnly() || !ok {
-		return nil, fmt.Errorf("this filesystem session is read-only")
-	}
-	if !strings.HasPrefix(logicalPath, "/") {
-		return nil, fmt.Errorf("expected a path under /")
-	}
-	return readTextFile(root.FS, filesystemPath(path.Clean(logicalPath)), limit, true)
-}
-
 func (r fsDirectoryReader) ReadViewerFile(name string, limit int64) ([]byte, error) {
 	return ReadViewerFile(r.FS, name, limit)
 }
@@ -47,29 +37,8 @@ func ReadViewerFile(root fs.FS, name string, limit int64) ([]byte, error) {
 }
 
 func readTextFile(root fs.FS, name string, limit int64, editing bool) ([]byte, error) {
-	if limit <= 0 || limit == math.MaxInt64 {
-		return nil, fmt.Errorf("invalid viewer byte limit")
-	}
-	if !fs.ValidPath(name) {
-		return nil, fmt.Errorf("invalid filesystem path")
-	}
-	top, _, _ := strings.Cut(name, "/")
-	switch top {
-	case "dev", "proc":
-		return nil, fmt.Errorf("viewing files in /%s is disabled", top)
-	}
-	if runtime.GOOS == "linux" && top == "sys" {
-		return nil, fmt.Errorf("viewing files in /sys is disabled")
-	}
-	if runtime.GOOS == "plan9" {
-		switch top {
-		case "net", "net.alt", "srv", "env", "fd":
-			return nil, fmt.Errorf("viewing files in /%s is disabled", top)
-		}
-		switch path.Base(name) {
-		case "ctl", "cons", "consctl", "wctl", "event":
-			return nil, fmt.Errorf("viewing %s files is disabled", path.Base(name))
-		}
+	if err := checkTextPath(name, limit); err != nil {
+		return nil, err
 	}
 	info, err := fs.Lstat(root, name)
 	if err != nil {
@@ -92,13 +61,15 @@ func readTextFile(root fs.FS, name string, limit int64, editing bool) ([]byte, e
 		_ = file.Close()
 		return nil, err
 	}
-	data, readErr := io.ReadAll(io.LimitReader(file, limit+1))
+	data, readErr := readTextBytes(file, limit)
 	closeErr := file.Close()
-	if readErr != nil {
-		return nil, readErr
-	}
-	if closeErr != nil {
-		return nil, closeErr
+	return data, errors.Join(readErr, closeErr)
+}
+
+func readTextBytes(file io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
 	}
 	if int64(len(data)) > limit {
 		return nil, fmt.Errorf("file exceeds the %d-byte text limit", limit)
@@ -117,6 +88,34 @@ func readTextFile(root fs.FS, name string, limit int64, editing bool) ([]byte, e
 		}
 	}
 	return data, nil
+}
+
+func checkTextPath(name string, limit int64) error {
+	if limit <= 0 || limit == math.MaxInt64 {
+		return fmt.Errorf("invalid viewer byte limit")
+	}
+	if !fs.ValidPath(name) {
+		return fmt.Errorf("invalid filesystem path")
+	}
+	top, _, _ := strings.Cut(name, "/")
+	switch top {
+	case "dev", "proc":
+		return fmt.Errorf("viewing files in /%s is disabled", top)
+	}
+	if runtime.GOOS == "linux" && top == "sys" {
+		return fmt.Errorf("viewing files in /sys is disabled")
+	}
+	if runtime.GOOS == "plan9" {
+		switch top {
+		case "net", "net.alt", "srv", "env", "fd":
+			return fmt.Errorf("viewing files in /%s is disabled", top)
+		}
+		switch path.Base(name) {
+		case "ctl", "cons", "consctl", "wctl", "event":
+			return fmt.Errorf("viewing %s files is disabled", path.Base(name))
+		}
+	}
+	return nil
 }
 
 func checkTextFile(info fs.FileInfo, limit int64, editing bool) error {

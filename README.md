@@ -36,13 +36,31 @@ Press `F4` or click **EDIT** to edit the selected file in memory. Use
 `Ctrl+Z` and `Ctrl+Y` for undo and redo, `Ctrl+V` to paste from the system
 clipboard, and `F4` inside the editor for literal replace-all. Bracketed
 terminal paste requires a paste-event route in cview. The editor
-marks modified buffers with **[MOD]**. Exiting a modified buffer offers
-**Discard** and **Cancel**. Saving is deferred to a later increment.
+marks modified buffers with **[MOD]**. On supported filesystems, press `F2`
+or `Ctrl+S`, or click **SAVE**. Exiting a modified buffer offers **Save**,
+**Discard**, and **Cancel**.
 
-Editing uses the same size limit as viewing. It requires a writable
+Opening and saving in the editor use the same size limit as viewing. It requires a writable
 filesystem session and file write-permission bits. The editor rejects
 special mode bits, mixed line endings, and combining Unicode marks. F3 is
 available for viewing mixed line endings and text with combining marks.
+
+Saving uses a synced temporary file in the original directory and replaces
+the existing file on local APFS and HFS filesystems on macOS, and on ext2/3/4,
+XFS, Btrfs, tmpfs, and OverlayFS on Linux. It preserves permission
+bits, owner, and group. The replacement has a new file identity. Files
+with multiple hard links, special permission bits, or unsupported access
+controls or extended attributes are ineligible for replacement.
+
+The editor checks the path, identity, metadata, and bytes against the
+loaded or last-saved version. The check is optimistic. Another process can
+still change the file between the final check and replacement. A reported
+conflict leaves the buffer available so you can recover your edits.
+
+Saving is unavailable on 9front and mounted 9P filesystems. Plan 9's
+`wstat` rejects a rename over an existing name, and Go's Plan 9 rename
+removes the destination before attempting that operation. On those
+filesystems the editor offers **Discard** and **Cancel**.
 
 ## Installation
 

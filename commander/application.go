@@ -27,6 +27,7 @@ type Application struct {
 	namespaceKey    func(*tcell.EventKey) bool
 	closeNamespace  func()
 	activeFilePanel *controller.FilePanelController
+	editorFile      *model.EditorFile
 }
 
 func (app *Application) Renderers() []controller.Renderer {
@@ -104,6 +105,12 @@ func (app *Application) installFilesystem(filesystem model.FilesystemSession, vi
 }
 
 func (app *Application) Close() {
+	if app.editorFile != nil {
+		if err := app.editorFile.Close(); err != nil {
+			log.WithError(err).Error("close editor directory")
+		}
+		app.editorFile = nil
+	}
 	if app.closeNamespace != nil {
 		app.closeNamespace()
 	}

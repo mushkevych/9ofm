@@ -1,14 +1,17 @@
 package commander
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
+	"github.com/mushkevych/9ofm/commander/controller"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
 )
@@ -60,7 +63,17 @@ func (app *Application) openSelectedText(editing bool) {
 			return
 		}
 	}
-	path, data, err := panel.ReadSelectedFile(limit, editing)
+	var (
+		path string
+		data []byte
+		file *model.EditorFile
+		err  error
+	)
+	if editing {
+		path, file, data, err = panel.OpenSelectedEditorFile(limit)
+	} else {
+		path, data, err = panel.ReadSelectedFile(limit)
+	}
 	if err != nil {
 		app.showFileError(path, editing, err, focus)
 		return
@@ -74,22 +87,57 @@ func (app *Application) openSelectedText(editing bool) {
 		app.pages.SwitchToPage(mainPage)
 		app.pages.RemovePage(pageName)
 		app.tviewApp.SetFocus(focus)
+		if file != nil {
+			app.editorFile = nil
+			if err := file.Close(); err != nil {
+				app.showViewerError("Cannot close editor directory\n"+err.Error(), focus)
+			}
+		}
 	}
 	if editing {
 		pageName = fileEditorPage
+		save := func(closeAfter bool) {
+			if err := file.SaveUnavailable(); err != nil {
+				app.showViewerError(err.Error(), page)
+				return
+			}
+			if !page.Dirty() {
+				return
+			}
+			if err := file.Save(page.EditedBytes()); err != nil {
+				app.showViewerError("Cannot save "+path+"\n"+err.Error(), page)
+				return
+			}
+			page.MarkSaved()
+			refreshErr := app.refreshSavedFile(path)
+			var restore tview.Primitive = page
+			if closeAfter {
+				closePage()
+				restore = focus
+			}
+			if refreshErr != nil {
+				app.showViewerError("File saved. Refresh failed.\n"+refreshErr.Error(), restore)
+			}
+		}
 		page, err = view.NewFileEditor(path, string(data), search, func(query string, submit func(string, string)) {
 			app.showEditorReplace(query, submit, page)
 		}, func() {
-			if page.Dirty() {
-				app.confirmDiscard(page, closePage)
-			} else {
+			if !page.Dirty() {
 				closePage()
+				return
 			}
+			var saveAndExit func()
+			if file.SaveUnavailable() == nil {
+				saveAndExit = func() { save(true) }
+			}
+			app.confirmEditorExit(page, saveAndExit, closePage)
 		})
 		if err != nil {
-			app.showFileError(path, true, err, focus)
+			app.showFileError(path, true, errors.Join(err, file.Close()), focus)
 			return
 		}
+		page.SetSaveAction(func() { save(false) }, file.SaveUnavailable())
+		app.editorFile = file
 	} else {
 		page = view.NewFileViewer(path, string(data), search, closePage)
 	}
@@ -106,18 +154,35 @@ func (app *Application) showFileError(path string, editing bool, err error, focu
 	app.showViewerError(message+"\n"+err.Error(), focus)
 }
 
-func (app *Application) confirmDiscard(focus tview.Primitive, discard func()) {
+func (app *Application) confirmEditorExit(focus tview.Primitive, save, discard func()) {
 	dialog := tview.NewModal()
-	dialog.SetText("Discard unsaved changes?")
-	dialog.AddButtons([]string{"Discard", "Cancel"})
-	dialog.SetFocus(1)
-	dialog.SetDoneFunc(func(index int, _ string) {
+	dialog.SetText("Unsaved changes")
+	buttons := []string{"Discard", "Cancel"}
+	if save != nil {
+		buttons = []string{"Save", "Discard", "Cancel"}
+	}
+	dialog.AddButtons(buttons)
+	dialog.SetFocus(len(buttons) - 1)
+	dialog.SetDoneFunc(func(_ int, label string) {
 		app.closeViewerDialog(focus)
-		if index == 0 {
+		switch label {
+		case "Save":
+			save()
+		case "Discard":
 			discard()
 		}
 	})
 	app.showViewerDialog(dialog)
+}
+
+func (app *Application) refreshSavedFile(path string) error {
+	var err error
+	for _, panel := range []*controller.FilePanelController{app.AlphaPanel, app.BetaPanel} {
+		if panel.GetPwd() == filepath.Dir(path) {
+			err = errors.Join(err, panel.RefreshKeepingSelection())
+		}
+	}
+	return err
 }
 
 func (app *Application) showEditorReplace(query string, submit func(string, string), focus tview.Primitive) {
