@@ -186,7 +186,7 @@ GOOS=plan9 GOARCH=amd64 go build ./...
 
 ### Increment 6 — 9front validation and release readiness
 
-- [x] Native 9front validation, `vt` fixes, performance measurements, and release documentation (`689f654`). See [validation results](VIEWER_EDITOR_VALIDATION.md) for the test environment and terminal limits.
+- [x] Native 9front validation, `vt` fixes, performance measurements, and release documentation (`689f654`). See [validation results](viewer_editor_validation.md) for the test environment and terminal limits.
 
 **Scope:** real-system tests, performance checks and documentation.
 

@@ -8,7 +8,7 @@ Goal: determine whether a permitted process namespace can be entered or faithful
 
 ## Reconstruction probe
 
-The [native probe](commander/namespace_reconstruction_plan9_test.go) compares a cooperating process's live view with native replay in isolated helpers. It ran on 9front amd64 build 11952 in QEMU. Run it on another 9front installation with `go test -v -run '^TestNamespaceReconstruction$' ./commander`, or cross-compile the commander test binary and run it in the guest with the same test filter.
+The [native probe](../commander/namespace_reconstruction_plan9_test.go) compares a cooperating process's live view with native replay in isolated helpers. It ran on 9front amd64 build 11952 in QEMU. Run it on another 9front installation with `go test -v -run '^TestNamespaceReconstruction$' ./commander`, or cross-compile the commander test binary and run it in the guest with the same test filter.
 
 - Replay of the fixture's accessible operations with `auth/newns -a` restored a bind, union precedence and entries from the lower layer, the working directory, and the named service. The caller's namespace stayed intact.
 - The unnamed mount appeared in the snapshot as `'#|/data'`. There was no per-process mount-channel registry, and both isolated replay of that mount and replay of the full snapshot hit the probe's three-second deadline.

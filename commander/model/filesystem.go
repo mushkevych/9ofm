@@ -135,13 +135,21 @@ func readNamespaceDirectory(fsys DirectoryReader, dir string) ([]namespaceEntry,
 }
 
 // CopyPath copies a regular file or directory to a new destination.
-func CopyPath(source, destination string) error {
+func CopyPath(source, destination string) (err error) {
+	var created copyArtifacts
+	defer func() {
+		if err != nil {
+			if cleanupErr := created.remove(); cleanupErr != nil {
+				err = errors.Join(err, fmt.Errorf("removing incomplete copy: %w", cleanupErr))
+			}
+		}
+	}()
 	info, err := os.Lstat(source)
 	if err != nil {
 		return err
 	}
 	if !info.IsDir() {
-		return copyRegularFile(source, destination, info.Mode())
+		return created.copyRegularFile(source, destination, info.Mode(), nil)
 	}
 
 	parent, err := filepath.Abs(filepath.Dir(destination))
@@ -161,32 +169,71 @@ func CopyPath(source, destination string) error {
 		}
 	}
 
-	if err := makeCopyDirectory(destination); err != nil {
+	root, err := created.makeDirectory(destination, nil)
+	if err != nil {
 		return err
 	}
-	err = copyDirectory(source, destination, info)
-	if err != nil {
-		if cleanupErr := os.RemoveAll(destination); cleanupErr != nil {
-			return fmt.Errorf("%w; removing incomplete copy: %w", err, cleanupErr)
-		}
-	}
-	return err
+	return created.copyDirectory(source, root, info)
 }
 
-func copyDirectory(source, destination string, sourceInfo os.FileInfo) error {
-	destinationInfo, err := os.Stat(destination)
+type copyArtifact struct {
+	path   string
+	info   os.FileInfo
+	parent *copyArtifact
+}
+
+type copyArtifacts []*copyArtifact
+
+func (created *copyArtifacts) add(path string, info os.FileInfo, parent *copyArtifact) *copyArtifact {
+	artifact := &copyArtifact{path: path, info: info, parent: parent}
+	*created = append(*created, artifact)
+	return artifact
+}
+
+func (created *copyArtifacts) makeDirectory(path string, parent *copyArtifact) (*copyArtifact, error) {
+	info, err := makeCopyDirectory(path)
+	if info == nil {
+		return nil, err
+	}
+	return created.add(path, info, parent), err
+}
+
+func (artifact *copyArtifact) check() error {
+	if artifact.parent != nil {
+		if err := artifact.parent.check(); err != nil {
+			return err
+		}
+	}
+	info, err := os.Lstat(artifact.path)
 	if err != nil {
 		return err
 	}
-
-	type directory struct {
-		path string
-		mode os.FileMode
+	if !os.SameFile(info, artifact.info) {
+		return fmt.Errorf("copy destination %q has been replaced", artifact.path)
 	}
-	var directories []directory
-	var copyEntries func(string, string, os.FileInfo, []os.FileInfo) error
-	copyEntries = func(from, to string, info os.FileInfo, parents []os.FileInfo) error {
-		directories = append(directories, directory{to, info.Mode().Perm()})
+	return nil
+}
+
+func (created copyArtifacts) remove() error {
+	var cleanupErr error
+	for i := len(created) - 1; i >= 0; i-- {
+		artifact := created[i]
+		err := artifact.check()
+		if err == nil {
+			err = os.Remove(artifact.path)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			cleanupErr = errors.Join(cleanupErr, err)
+		}
+	}
+	return cleanupErr
+}
+
+func (created *copyArtifacts) copyDirectory(source string, destination *copyArtifact, sourceInfo os.FileInfo) error {
+	var directories []copiedDirectory
+	var copyEntries func(string, *copyArtifact, os.FileInfo, []os.FileInfo) error
+	copyEntries = func(from string, to *copyArtifact, info os.FileInfo, parents []os.FileInfo) error {
+		directories = append(directories, copiedDirectory{to, info.Mode().Perm()})
 		parents = append(parents, info)
 
 		entries, err := readNamespaceDirectory(fsDirectoryReader{os.DirFS(from)}, ".")
@@ -195,15 +242,15 @@ func copyDirectory(source, destination string, sourceInfo os.FileInfo) error {
 		}
 		for _, entry := range entries {
 			child := filepath.Join(from, entry.name)
-			target := filepath.Join(to, entry.name)
+			target := filepath.Join(to.path, entry.name)
 			info := entry.info
 			if !info.IsDir() {
-				if err := copyRegularFile(child, target, info.Mode()); err != nil {
+				if err := created.copyRegularFile(child, target, info.Mode(), to); err != nil {
 					return err
 				}
 				continue
 			}
-			if os.SameFile(info, destinationInfo) {
+			if os.SameFile(info, destination.info) {
 				return fmt.Errorf("copy of %q reaches its destination through %q", source, child)
 			}
 			for _, parent := range parents {
@@ -211,10 +258,11 @@ func copyDirectory(source, destination string, sourceInfo os.FileInfo) error {
 					return fmt.Errorf("directory cycle at %q", child)
 				}
 			}
-			if err := makeCopyDirectory(target); err != nil {
+			next, err := created.makeDirectory(target, to)
+			if err != nil {
 				return err
 			}
-			if err := copyEntries(child, target, info, parents); err != nil {
+			if err := copyEntries(child, next, info, parents); err != nil {
 				return err
 			}
 		}
@@ -227,10 +275,10 @@ func copyDirectory(source, destination string, sourceInfo os.FileInfo) error {
 	// Apply source permissions only after the tree is complete, children first.
 	for i := len(directories) - 1; i >= 0; i-- {
 		dir := directories[i]
-		if err := os.Chmod(dir.path, dir.mode); err != nil {
+		if err := dir.chmod(dir.mode); err != nil {
 			// Restore access to directories already changed so the caller can clean up.
-			for _, changed := range directories[i+1:] {
-				if restoreErr := os.Chmod(changed.path, 0700); restoreErr != nil {
+			for j := i + 1; j < len(directories); j++ {
+				if restoreErr := directories[j].chmod(0700); restoreErr != nil {
 					err = errors.Join(err, restoreErr)
 				}
 			}
@@ -240,7 +288,19 @@ func copyDirectory(source, destination string, sourceInfo os.FileInfo) error {
 	return nil
 }
 
-func copyRegularFile(source, destination string, mode os.FileMode) error {
+type copiedDirectory struct {
+	artifact *copyArtifact
+	mode     os.FileMode
+}
+
+func (dir copiedDirectory) chmod(mode os.FileMode) error {
+	if err := dir.artifact.check(); err != nil {
+		return err
+	}
+	return os.Chmod(dir.artifact.path, mode)
+}
+
+func (created *copyArtifacts) copyRegularFile(source, destination string, mode os.FileMode, parent *copyArtifact) error {
 	if !mode.IsRegular() {
 		return fmt.Errorf("cannot copy %q with mode %s", source, mode)
 	}
@@ -253,14 +313,11 @@ func copyRegularFile(source, destination string, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(output, input)
-	if closeErr := output.Close(); err == nil {
-		err = closeErr
-	}
+	info, err := output.Stat()
 	if err != nil {
-		if cleanupErr := os.Remove(destination); cleanupErr != nil {
-			return fmt.Errorf("%w; removing incomplete copy: %w", err, cleanupErr)
-		}
+		return errors.Join(err, output.Close())
 	}
-	return err
+	created.add(destination, info, parent)
+	_, err = io.Copy(output, input)
+	return errors.Join(err, output.Close())
 }

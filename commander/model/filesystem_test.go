@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -74,5 +75,73 @@ func TestReadFileTreeReportsMissingRoot(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
 	if _, err := ReadFileTree(missing); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("expected missing directory error, got %v", err)
+	}
+}
+
+func TestCopyCleanupLeavesForeignEntries(t *testing.T) {
+	var created copyArtifacts
+	root := filepath.Join(t.TempDir(), "destination")
+	parent, err := created.makeDirectory(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"owned", "replaced"} {
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte("copy data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		created.add(path, info, parent)
+	}
+	replacement := filepath.Join(root, "replaced")
+	displaced := filepath.Join(root, "displaced")
+	if err := os.Rename(replacement, displaced); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{replacement, filepath.Join(root, "foreign")} {
+		if err := os.WriteFile(path, []byte("other data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := created.remove(); err == nil {
+		t.Fatal("cleanup should report artifacts it could not remove")
+	}
+	if _, err := os.Lstat(filepath.Join(root, "owned")); !os.IsNotExist(err) {
+		t.Fatalf("cleanup left an owned entry: %v", err)
+	}
+	for _, path := range []string{replacement, displaced, filepath.Join(root, "foreign")} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("cleanup removed %q: %v", path, err)
+		}
+	}
+}
+
+func TestCopyPathFailureCleansPartialTree(t *testing.T) {
+	if runtime.GOOS == "plan9" {
+		t.Skip("symlink fixture requires a Unix filesystem")
+	}
+	root := t.TempDir()
+	source, destination := filepath.Join(root, "source"), filepath.Join(root, "destination")
+	if err := os.Mkdir(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(source, "a-entry")
+	if err := os.WriteFile(original, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(original, filepath.Join(source, "z-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := CopyPath(source, destination); err == nil {
+		t.Fatal("expected copy to fail on symlink")
+	}
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		t.Fatalf("partial destination remains: %v", err)
+	}
+	if data, err := os.ReadFile(original); err != nil || string(data) != "original" {
+		t.Fatalf("copy changed the original: %q, %v", data, err)
 	}
 }

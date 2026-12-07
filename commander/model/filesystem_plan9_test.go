@@ -29,6 +29,9 @@ func TestCopyPathThroughBind(t *testing.T) {
 		}
 	})
 
+	if err := os.WriteFile(filepath.Join(source, "first"), []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	destination := filepath.Join(alias, "copy")
 	if err := CopyPath(source, destination); err == nil || !strings.Contains(err.Error(), "reaches its destination") {
 		t.Fatalf("expected copy to detect its destination through the bind, got %v", err)

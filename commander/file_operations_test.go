@@ -200,3 +200,53 @@ func TestRemoveUsesCapturedSelection(t *testing.T) {
 		t.Fatalf("remove affected the subsequently focused pane: %v", err)
 	}
 }
+
+func TestCopyUsesEditedDestinationAndRefreshesPanes(t *testing.T) {
+	app, left, right := operationFixture(t)
+	app.AlphaPanel.GraphicElement().(*tview.Table).Select(2, 0)
+	if err := app.BottomRow.F5(); err != nil {
+		t.Fatal(err)
+	}
+	form := operationModal(t, app)
+	form.GetFormItem(0).(*tview.InputField).SetText("edited-destination")
+	pressOperationButton(app, form.GetButton(0))
+
+	for _, path := range []string{filepath.Join(left, "left-entry"), filepath.Join(right, "edited-destination")} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != "fixture" {
+			t.Fatalf("%s = %q, %v", path, data, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(right, "left-entry")); !os.IsNotExist(err) {
+		t.Fatalf("copy used the initial destination: %v", err)
+	}
+	if got := string(app.BetaPanel.GraphicElement().(*tview.Table).GetCell(2, 3).Text); got != "edited-destination" {
+		t.Fatalf("destination pane first entry = %q after copy", got)
+	}
+}
+
+func TestRenameUnchangedThenRefreshBothPanes(t *testing.T) {
+	app, left, _ := operationFixture(t)
+	if err := app.switchFilesystem(model.NewLocalFilesystemSession(), left, left); err != nil {
+		t.Fatal(err)
+	}
+	table := app.AlphaPanel.GraphicElement().(*tview.Table)
+	table.Select(2, 0)
+	if err := app.BottomRow.F2(); err != nil {
+		t.Fatal(err)
+	}
+	pressOperationButton(app, operationModal(t, app).GetButton(0))
+	if data, err := os.ReadFile(filepath.Join(left, "left-entry")); err != nil || string(data) != "fixture" {
+		t.Fatalf("unchanged rename damaged the source: %q, %v", data, err)
+	}
+	if err := app.BottomRow.F2(); err != nil {
+		t.Fatal(err)
+	}
+	form := operationModal(t, app)
+	form.GetFormItem(0).(*tview.InputField).SetText("renamed")
+	pressOperationButton(app, form.GetButton(0))
+	for _, panel := range []*tview.Table{table, app.BetaPanel.GraphicElement().(*tview.Table)} {
+		if got := string(panel.GetCell(2, 3).Text); got != "renamed" {
+			t.Fatalf("pane entry = %q after rename", got)
+		}
+	}
+}

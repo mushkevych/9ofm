@@ -108,8 +108,8 @@ On 9front, press `Ctrl+N` to open the Context Viewer. Press `F3` or
 Build the companion with `go build -o 9ofm-export ./cmd/9ofm-export` and
 run `./9ofm-export name /path/to/tree` from the namespace you want to share.
 Use `F4` to open the attachment prompt and confirm the printed endpoint.
-See [publishing and browsing an export](namespace_explorer.md#publish-and-browse-an-export)
+See [publishing and browsing an export](agentic_knowledge/namespace_explorer.md#publish-and-browse-an-export)
 for startup and cleanup details.
-See [Drawterm setup](DRAWTERM_SETUP.md) for the macOS connection.
-See [viewer and editor validation](VIEWER_EDITOR_VALIDATION.md) for tested
+See [Drawterm setup](agentic_knowledge/drawterm_setup.md) for the macOS connection.
+See [viewer and editor validation](agentic_knowledge/viewer_editor_validation.md) for tested
 terminal capabilities and outstanding runtime checks.

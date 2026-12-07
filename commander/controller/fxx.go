@@ -1,10 +1,10 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
@@ -245,6 +245,20 @@ func ignoreInput(text string, ch rune) bool {
 	return false
 }
 
+func operationDestination(directory, value string) (string, error) {
+	if value == "" {
+		return "", fmt.Errorf("enter a destination path")
+	}
+	if filepath.IsAbs(value) {
+		return filepath.Clean(value), nil
+	}
+	return filepath.Join(directory, value), nil
+}
+
+func (op fileOperation) refreshAffected() error {
+	return errors.Join(op.source.Refresh(), op.target.Refresh())
+}
+
 func (c *FxxController) F2() error {
 	op, err := c.captureFileOperation(true)
 	if err != nil {
@@ -257,58 +271,54 @@ func (c *FxxController) F2() error {
 	modal.SetTitle("Rename: " + name)
 	modal.SetTitleAlign(tview.AlignCenter)
 	modal.GetForm().AddInputField(label, name, 20, nil, nil)
+	destination := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField)
 	c.confirmFileOperation("formRename", modal, op, func() error {
-		target := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField).GetText()
-		if !strings.HasPrefix(target, "/") {
-			target = filepath.Dir(op.path) + string(os.PathSeparator) + target
-		}
-		if err := os.Rename(op.path, target); err != nil {
+		target, err := operationDestination(filepath.Dir(op.path), destination.GetText())
+		if err != nil {
 			return err
 		}
-		return op.source.Refresh()
+		if target == op.path {
+			return nil
+		}
+		if err := model.RenamePath(op.path, target); err != nil {
+			return err
+		}
+		return op.refreshAffected()
 	})
 	return nil
 }
 
 func (c *FxxController) F5() error {
+	return c.sendFileOperation("formCopy", "Copy", model.CopyPath)
+}
+
+func (c *FxxController) F6() error {
+	return c.sendFileOperation("formMove", "Move", model.RenamePath)
+}
+
+func (c *FxxController) sendFileOperation(formID, action string, apply func(string, string) error) error {
 	op, err := c.captureFileOperation(true)
 	if err != nil {
 		return err
 	}
 	name := filepath.Base(op.path)
-	target := filepath.Join(op.target.GetPwd(), name)
+	directory := op.target.GetPwd()
+	label := action + " to"
 	modal := tview.NewModal()
 	modal.SetBorder(true)
-	modal.SetTitle("Copy: " + name)
+	modal.SetTitle(action + ": " + name)
 	modal.SetTitleAlign(tview.AlignCenter)
-	modal.GetForm().AddInputField("Copy :", target, 20, ignoreInput, nil)
-	c.confirmFileOperation("formCopy", modal, op, func() error {
-		if err := model.CopyPath(op.path, target); err != nil {
+	modal.GetForm().AddInputField(label, filepath.Join(directory, name), 20, nil, nil)
+	destination := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField)
+	c.confirmFileOperation(formID, modal, op, func() error {
+		target, err := operationDestination(directory, destination.GetText())
+		if err != nil {
 			return err
 		}
-		return op.target.Refresh()
-	})
-	return nil
-}
-
-func (c *FxxController) F6() error {
-	op, err := c.captureFileOperation(true)
-	if err != nil {
-		return err
-	}
-	label := "Move :"
-	target := op.target.GetPwd() + string(os.PathSeparator) + filepath.Base(op.path)
-	modal := tview.NewModal()
-	modal.SetBorder(true)
-	modal.SetTitle("Move: " + op.path)
-	modal.SetTitleAlign(tview.AlignCenter)
-	modal.GetForm().AddInputField(label, target, 20, nil, nil)
-	c.confirmFileOperation("formMove", modal, op, func() error {
-		target := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField).GetText()
-		if err := os.Rename(op.path, target); err != nil {
+		if err := apply(op.path, target); err != nil {
 			return err
 		}
-		return op.source.Refresh()
+		return op.refreshAffected()
 	})
 	return nil
 }
