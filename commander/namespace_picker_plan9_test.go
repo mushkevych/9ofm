@@ -124,7 +124,7 @@ func TestNamespacePickerActionsAndScrolling(t *testing.T) {
 		t.Fatalf("list top offset = %d", row)
 	}
 
-	picker.processes = []namespaceProcess{{pid: "1"}, {pid: "2"}}
+	picker.visible = []namespaceProcess{{processIdentity: processIdentity{pid: "1"}}, {processIdentity: processIdentity{pid: "2"}}}
 	picker.selected = &processIdentity{pid: "2"}
 	mouse(picker.actions[1], tview.MouseLeftClick)
 	if !picker.confirming || ui.GetFocus() != picker.service {

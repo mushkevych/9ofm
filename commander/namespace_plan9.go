@@ -3,45 +3,13 @@ package commander
 import (
 	"context"
 	"fmt"
-	"os"
-	"strconv"
+	"slices"
 	"strings"
-	"syscall"
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
 )
-
-type namespaceProcess struct {
-	pid  string
-	name string
-}
-
-func listNamespaceProcesses(ctx context.Context) ([]namespaceProcess, error) {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil, err
-	}
-	processes := make([]namespaceProcess, 0, len(entries))
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		pid := entry.Name()
-		if _, err := strconv.ParseUint(pid, 10, 32); err != nil || !entry.IsDir() {
-			continue
-		}
-		status, err := os.ReadFile("/proc/" + pid + "/status")
-		if err != nil && os.IsNotExist(err) {
-			continue
-		}
-		// proc(3) reserves the first 27 bytes of status for the process name.
-		name := strings.TrimSpace(string(status[:min(len(status), 27)]))
-		processes = append(processes, namespaceProcess{pid, name})
-	}
-	return processes, nil
-}
 
 type namespaceExplorer struct {
 	app       *Application
@@ -56,6 +24,14 @@ type namespacePicker struct {
 	explorer   *namespaceExplorer
 	list       *namespaceProcessList
 	processes  []namespaceProcess
+	visible    []namespaceProcess
+	cursor     processIdentity
+	prompt     bool
+	filter     *tview.InputField
+	count      *tview.TextView
+	scanning   bool
+	cancelScan context.CancelFunc
+	detail     processIdentity
 	details    *tview.TextView
 	service    *tview.InputField
 	actions    []*tview.Button
@@ -67,22 +43,6 @@ type namespacePicker struct {
 	close      context.CancelFunc
 	cancelRead context.CancelFunc
 	cancelLoad context.CancelFunc
-}
-
-type processIdentity struct {
-	pid  string
-	info os.FileInfo
-}
-
-func (p processIdentity) validate() error {
-	current, err := os.Stat("/proc/" + p.pid)
-	if err != nil {
-		return fmt.Errorf("verify PID %s: %w", p.pid, err)
-	}
-	if !os.SameFile(p.info, current) || p.info.Sys().(*syscall.Dir).Qid != current.Sys().(*syscall.Dir).Qid {
-		return fmt.Errorf("PID %s now belongs to a different process", p.pid)
-	}
-	return nil
 }
 
 func (app *Application) addNamespaceHeader() {
@@ -128,7 +88,7 @@ func (e *namespaceExplorer) closePicker() {
 }
 
 func (p *namespacePicker) moveFocus(back bool) {
-	fields := []tview.Primitive{p.list.List, p.details}
+	fields := []tview.Primitive{p.list.List, p.details, p.filter}
 	if p.confirming {
 		fields = append(fields, p.service)
 	}
@@ -154,6 +114,8 @@ func (p *namespacePicker) handleKey(key tcell.Key) bool {
 	case tcell.KeyEnter, tcell.KeyCtrlM, tcell.KeyCtrlJ:
 		if p.list.HasFocus() {
 			p.runAction(tcell.KeyF3)
+		} else if p.filter.HasFocus() {
+			p.explorer.app.tviewApp.SetFocus(p.list.List)
 		} else {
 			return p.service.HasFocus()
 		}
@@ -169,8 +131,13 @@ func (p *namespacePicker) handleKey(key tcell.Key) bool {
 
 func (p *namespacePicker) runAction(key tcell.Key) {
 	switch key {
+	case tcell.KeyF2:
+		p.dismissAttach()
+		p.explorer.app.tviewApp.SetFocus(p.filter)
 	case tcell.KeyF3:
-		p.inspectSelected(p.list.GetCurrentItemIndex())
+		p.inspectSelected(false)
+	case tcell.KeyF5:
+		p.refresh(true)
 	case tcell.KeyF4:
 		p.attachAction()
 	case tcell.KeyCtrlL:
@@ -183,7 +150,7 @@ func (p *namespacePicker) runAction(key tcell.Key) {
 			return
 		}
 		p.explorer.closePicker()
-	case tcell.KeyF2, tcell.KeyF5, tcell.KeyF6, tcell.KeyF7:
+	case tcell.KeyF6, tcell.KeyF7:
 		p.status.SetText("This action is unavailable in this version.")
 	}
 }
@@ -204,6 +171,12 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 	picker.details.SetDynamicColors(false)
 	picker.details.SetScrollable(true)
 	picker.details.SetText("Loading processes…")
+
+	picker.filter = tview.NewInputField()
+	picker.filter.SetLabel("Filter ")
+	picker.filter.SetPlaceholder("PID, name or user")
+	picker.filter.SetChangedFunc(func(query string) { picker.updateProcessList(query) })
+	picker.count = tview.NewTextView()
 
 	picker.service = tview.NewInputField()
 	picker.service.SetLabel("Read-only export ")
@@ -227,6 +200,8 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 	page.SetDirection(tview.FlexRow)
 	page.SetBorder(true)
 	page.SetTitle("Context Viewer")
+	page.AddItem(picker.filter, 1, 0, false)
+	page.AddItem(picker.count, 1, 0, false)
 	page.AddItem(body, 0, 1, true)
 	page.AddItem(picker.service, 1, 0, false)
 	page.AddItem(picker.status, 2, 0, false)
@@ -236,6 +211,7 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 	}{
 		{{tcell.KeyF3, "F3 View"}, {tcell.KeyF4, "F4 Attach"}},
 		{{tcell.KeyCtrlL, "Ctrl+L Local"}, {tcell.KeyEscape, "Esc Exit"}},
+		{{tcell.KeyF2, "F2 Filter"}, {tcell.KeyF5, "F5 Refresh"}},
 	} {
 		footer := tview.NewFlex()
 		for _, action := range row {
@@ -247,14 +223,14 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 		page.AddItem(footer, 1, 0, false)
 	}
 	unavailable := tview.NewTextView()
-	unavailable.SetText("Unavailable in this version\nF2 Filter · F5 Refresh\nF6 Compare · F7 Reconstruct")
-	for _, label := range []*tview.TextView{picker.status, unavailable} {
+	unavailable.SetText("Unavailable in this version\nF6 Compare · F7 Reconstruct")
+	for _, label := range []*tview.TextView{picker.status, picker.count, unavailable} {
 		label.SetScrollable(false)
 		label.SetMouseCapture(func(action tview.MouseAction, _ *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
 			return action, nil
 		})
 	}
-	page.AddItem(unavailable, 3, 0, false)
+	page.AddItem(unavailable, 2, 0, false)
 	app.pages.HidePage(mainPage)
 	app.pages.AddPage(namespacePage, page, true, true)
 	app.tviewApp.SetFocus(picker.list.List)
@@ -275,74 +251,157 @@ func (l *namespaceProcessList) Draw(screen tcell.Screen) {
 
 func (e *namespaceExplorer) openPicker() *namespacePicker {
 	picker := e.newPicker()
-	ctx := picker.ctx
-
-	go func() {
-		processes, err := listNamespaceProcesses(ctx)
-		picker.update(ctx, func() {
-			switch {
-			case err != nil:
-				picker.details.SetText(fmt.Sprintf("Cannot list processes: %v", err))
-			case len(processes) == 0:
-				picker.details.SetText("No processes visible in /proc.")
-			default:
-				picker.processes = processes
-				picker.details.SetText("Select a process to inspect its namespace.")
-				for _, process := range processes {
-					label := strings.TrimSpace(process.pid + "  " + process.name)
-					picker.list.AddItem(tview.NewListItem(tview.Escape(label)))
-				}
-			}
-		})
-	}()
+	picker.refresh(false)
 	return picker
 }
 
-func (p *namespacePicker) inspectSelected(index int) {
-	if index < 0 || index >= len(p.processes) {
-		return
+func (p *namespacePicker) currentProcess() (namespaceProcess, bool) {
+	index := p.list.GetCurrentItemIndex()
+	if p.prompt {
+		index--
+	}
+	if index < 0 || index >= len(p.visible) {
+		return namespaceProcess{}, false
+	}
+	return p.visible[index], true
+}
+
+func (p *namespacePicker) refresh(inspect bool) {
+	if p.cancelScan != nil {
+		p.cancelScan()
 	}
 	p.dismissAttach()
-	pid := p.processes[index].pid
-	if p.cancelRead != nil {
-		p.cancelRead()
-	}
 	p.stopLoad()
-	p.selected = nil
+	p.stopRead()
 	ctx, cancel := context.WithCancel(p.ctx)
-	p.cancelRead = cancel
-	p.status.SetText("")
-	p.details.SetTitle("Namespace of PID " + pid)
-	p.details.SetText("Reading namespace for PID " + pid + "…")
-	p.details.ScrollToBeginning()
+	p.cancelScan = cancel
+	p.scanning = true
+	p.updateProcessCount()
 	go func() {
-		process, data, err := inspectNamespaceProcess(pid)
+		processes, err := listNamespaceProcesses(ctx)
 		p.update(ctx, func() {
+			p.scanning = false
 			if err != nil {
-				p.details.SetText(fmt.Sprintf("Cannot read namespace for PID %s: %v", pid, err))
+				p.updateProcessCount()
+				p.status.SetText(fmt.Sprintf("Cannot list processes: %v", err))
 				return
 			}
-			p.selected = &process
-			p.details.SetText(string(data))
-			p.details.ScrollToBeginning()
-			p.status.SetText("F4 to attach an operator-associated export for PID " + pid + ".")
+			p.processes = processes
+			p.status.SetText("")
+			p.updateProcessList(p.filter.GetText())
+			if inspect {
+				p.inspectSelected(true)
+			}
 		})
 	}()
 }
 
-func inspectNamespaceProcess(pid string) (processIdentity, []byte, error) {
-	process := processIdentity{pid: pid}
-	proc := "/proc/" + pid
-	info, err := os.Stat(proc)
-	if err != nil {
-		return process, nil, err
+func (p *namespacePicker) updateProcessCount() {
+	if p.scanning {
+		p.count.SetText(fmt.Sprintf("Loading… %d of %d", len(p.visible), len(p.processes)))
+		return
 	}
-	process.info = info
-	data, err := os.ReadFile(proc + "/ns")
-	if err == nil {
-		err = process.validate()
+	p.count.SetText(fmt.Sprintf("%d of %d processes", len(p.visible), len(p.processes)))
+}
+
+func (p *namespacePicker) updateProcessList(query string) {
+	if current, ok := p.currentProcess(); ok {
+		p.cursor = current.processIdentity
 	}
-	return process, data, err
+	row, column := p.list.GetOffset()
+	_, _, _, height := p.list.GetInnerRect()
+	previous := p.list.GetCurrentItemIndex()
+	wasVisible := previous >= row && previous < row+height
+	p.visible = filterNamespaceProcesses(p.processes, query)
+	index := slices.IndexFunc(p.visible, func(process namespaceProcess) bool {
+		return p.cursor == process.processIdentity
+	})
+	p.prompt = index < 0 && p.cursor.pid != "" && len(p.visible) > 0
+	p.list.Clear()
+	if p.prompt {
+		p.list.AddItem(tview.NewListItem("Select a process"))
+	}
+	for _, process := range p.visible {
+		label := strings.TrimSpace(process.label())
+		p.list.AddItem(tview.NewListItem(tview.Escape(label)))
+	}
+	p.list.SetCurrentItem(max(0, index))
+	if index >= 0 {
+		if wasVisible {
+			row = min(index, max(row, index-height+1))
+		}
+		p.list.SetOffset(row, column)
+	}
+	p.updateProcessCount()
+	if current, ok := p.currentProcess(); ok && p.detail == current.processIdentity {
+		return
+	}
+	p.stopRead()
+	p.stopLoad()
+	p.dismissAttach()
+	p.selected = nil
+	if p.detail.pid != "" {
+		p.status.SetText("")
+	}
+	p.detail = processIdentity{}
+	p.details.SetTitle("Namespace")
+	switch {
+	case len(p.processes) == 0:
+		p.details.SetText("No processes visible in /proc.")
+	case len(p.visible) == 0:
+		p.details.SetText("No processes match the filter.")
+	case p.prompt:
+		p.details.SetText("Previous process unavailable in this list. Choose a process.")
+	default:
+		p.details.SetText("Select a process to inspect its namespace.")
+	}
+	p.details.ScrollToBeginning()
+}
+
+func (p *namespacePicker) stopRead() {
+	if p.cancelRead != nil {
+		p.cancelRead()
+	}
+}
+
+func (p *namespacePicker) inspectSelected(preserveScroll bool) {
+	process, ok := p.currentProcess()
+	if !ok || p.scanning {
+		return
+	}
+	p.dismissAttach()
+	p.stopRead()
+	p.stopLoad()
+	p.selected = nil
+	row, column := 0, 0
+	preserveScroll = preserveScroll && p.detail == process.processIdentity
+	if preserveScroll {
+		row, column = p.details.GetScrollOffset()
+	}
+	p.detail = process.processIdentity
+	ctx, cancel := context.WithCancel(p.ctx)
+	p.cancelRead = cancel
+	p.status.SetText("Reading namespace for PID " + process.pid + "…")
+	p.details.SetTitle("Namespace of PID " + process.pid)
+	if !preserveScroll {
+		p.details.SetText("")
+		p.details.ScrollToBeginning()
+	}
+	go func() {
+		data, err := readNamespaceDescription(ctx, process.processIdentity)
+		p.update(ctx, func() {
+			if err != nil {
+				p.status.SetText("")
+				p.details.SetText(fmt.Sprintf("Cannot read namespace for PID %s: %v", process.pid, err))
+				p.details.ScrollToBeginning()
+				return
+			}
+			p.selected = &process.processIdentity
+			p.details.SetText(string(data))
+			p.details.ScrollTo(row, column)
+			p.status.SetText("F4 to attach an operator-associated export for PID " + process.pid + ".")
+		})
+	}()
 }
 
 func (p *namespacePicker) stopLoad() {
@@ -361,8 +420,8 @@ func (p *namespacePicker) dismissAttach() {
 }
 
 func (p *namespacePicker) attachAction() {
-	index := p.list.GetCurrentItemIndex()
-	if p.selected == nil || index < 0 || index >= len(p.processes) || p.selected.pid != p.processes[index].pid {
+	process, ok := p.currentProcess()
+	if p.scanning || !ok || p.selected == nil || *p.selected != process.processIdentity {
 		p.status.SetText("Inspect a process before attaching its export.")
 		return
 	}
@@ -384,9 +443,9 @@ func (p *namespacePicker) attachAction() {
 	p.stopLoad()
 	ctx, cancel := context.WithCancel(p.ctx)
 	p.cancelLoad = cancel
-	process := *p.selected
+	identity := *p.selected
 	p.status.SetText("Opening " + service + "…")
-	go p.openExport(ctx, process, service)
+	go p.openExport(ctx, identity, service)
 }
 
 func (p *namespacePicker) openExport(ctx context.Context, process processIdentity, service string) {

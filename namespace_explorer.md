@@ -84,7 +84,7 @@ Unavailable actions remain visibly disabled with an explanation; F7 must not run
 
 ## Increment scopes
 
-### Completed increments (1–6)
+### Completed increments (1–7)
 
 See [namespace_explorer_log.md](namespace_explorer_log.md) for implementation and validation records.
 
@@ -96,16 +96,11 @@ See [namespace_explorer_log.md](namespace_explorer_log.md) for implementation an
 
 6. **Add Context Viewer actions and scrolling.** The modal provides View, Attach, Local, and Exit, and labels future actions as unavailable. Use F4 to open the export prompt and F4 or the Confirm button to submit it. The process and description regions scroll independently when the terminal delivers wheel events. The keyboard remains available in Rio and native `vt` environments where the terminal input path does not expose mouse reports.
 
-### Pending increments (7–12)
+7. **Filter and refresh processes.** F2 focuses a live, case-insensitive filter for PID, name, and user. The list is ordered by numeric PID and displays its result count. F5 refreshes the process snapshot and the selected description asynchronously. Selection follows the process directory identity across snapshots. If it disappears or changes, select a process explicitly before inspecting or attaching.
+
+### Pending increments (8–12)
 
 Complete the following in order, with a separate commit per increment. Each increment should leave the application usable and independently testable. Keep unimplemented actions visibly unavailable rather than providing stub actions that appear to succeed.
-
-#### Increment 7 — Process filtering, sorting and refresh
-
-- Implement F2 and F5. Match PID, process name and user; sort numerically by PID by default. Preserve selection by process identity rather than row index; do not silently select a reused PID as the prior process.
-- Perform process enumeration and detail reads off the UI event loop; cancel superseded requests, discard stale results and handle exits and permission failures without crashing. Reuse the existing process provider.
-- Add status and process counts for filtered and unfiltered results. No-match results and disappearing processes must be handled explicitly.
-- **Acceptance:** Test numeric sorting, partial and exact matches, case handling, empty results, refresh under process churn, selection/scroll preservation where possible, and cancellation. UI remains responsive with 200 or more rows.
 
 #### Increment 8 — Structured namespace parser and topology viewer
 

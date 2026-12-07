@@ -54,7 +54,7 @@ func TestNamespaceExportHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity := processIdentity{pid: fmt.Sprint(exporter.Process.Pid), info: info}
+	identity := namespaceProcessIdentity(fmt.Sprint(exporter.Process.Pid), info)
 
 	service := "/srv/" + filepath.Base(filepath.Dir(root))
 	post, err := os.OpenFile(service, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
