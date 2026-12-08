@@ -92,3 +92,5 @@ detachment while blocked, stale queued updates, root failure, and delivery
 through the simulated cview event loop.
 The Plan 9 AMD64 cross-build and all seven native 9front suites passed in
 QEMU, including the worker and namespace regression tests.
+
+Implementation commit: `0ded9be`.
