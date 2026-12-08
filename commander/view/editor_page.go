@@ -65,7 +65,7 @@ func (p *EditorPage) updateActions() {
 		actions = append(actions, Action{Key: tcell.KeyF2, Label: "F2 Save", ShortLabel: "F2 Save", Run: p.save, Enabled: func() bool { return p.saveUnavailable == nil }})
 	}
 	if p.search != nil {
-		actions = append(actions, Action{Key: tcell.KeyF3, Label: "F3 Search", ShortLabel: "F3 Find", Run: p.openSearch})
+		actions = append(actions, Action{Key: tcell.KeyF3, Label: "F3 Find", Run: p.openSearch})
 	}
 	if p.replace != nil {
 		actions = append(actions, Action{Key: tcell.KeyF4, Label: "F4 Replace", ShortLabel: "F4 Repl", Run: p.openReplace})

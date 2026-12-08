@@ -39,8 +39,9 @@ On 9front, use paths visible under `/` in your current namespace. To browse a
 device tree by its `#` name, bind it to a directory first and open that directory.
 
 Press `F3` or click **VIEW** to open the selected UTF-8 file in the read-only
-viewer. Press `F3` or `Ctrl+F` for case-sensitive literal search. Use `F7` and
-`F8` to move between matches, and `F10`, `Esc`, or **EXIT** to return.
+viewer. In both the Viewer and Editor, press `F3` (**Find**) or `Ctrl+F` to
+find case-sensitive literal text. Use `F7` and `F8` to move between matches,
+and `F10`, `Esc`, or **EXIT** to return.
 `Ctrl+E` opens the static editor preview.
 
 In both the viewer and editor, use `F5`, `Ctrl+G`, or **GOTO** to jump

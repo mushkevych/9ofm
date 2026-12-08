@@ -229,7 +229,7 @@ func (app *Application) showViewerError(message string, focus tview.Primitive) {
 }
 
 func (app *Application) showViewerSearch(query string, submit func(string), focus tview.Primitive) {
-	app.showEditorPrompt("Find literal text", "Search ", query, "Find", submit, focus)
+	app.showEditorPrompt("Find literal text", "Find ", query, "Find", submit, focus)
 }
 
 func (app *Application) showEditorPrompt(title, label, value, action string, submit func(string), focus tview.Primitive) {
