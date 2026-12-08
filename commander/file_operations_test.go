@@ -280,7 +280,7 @@ func TestCopyUsesEditedDestinationAndRefreshesPanes(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(right, "left-entry")); !os.IsNotExist(err) {
 		t.Fatalf("copy used the initial destination: %v", err)
 	}
-	if got := string(app.BetaPanel.GraphicElement().(*tview.Table).GetCell(2, 3).Text); got != "edited-destination" {
+	if got := string(app.BetaPanel.GraphicElement().(*tview.Table).GetCell(2, 0).Text); got != "edited-destination" {
 		t.Fatalf("destination pane first entry = %q after copy", got)
 	}
 }
@@ -317,10 +317,10 @@ func TestFailedSecondPaneLoadPreservesPendingCopy(t *testing.T) {
 	assertOperationFile(t, filepath.Join(left, "copied-from-right"), "fixture")
 	assertOperationFile(t, filepath.Join(right, "right-entry"), "fixture")
 	leftTable := app.AlphaPanel.GraphicElement().(*tview.Table)
-	if got := string(leftTable.GetCell(2, 3).Text); got != "copied-from-right" {
+	if got := string(leftTable.GetCell(2, 0).Text); got != "copied-from-right" {
 		t.Fatalf("left pane first entry = %q after copy", got)
 	}
-	if got := string(pane.GetCell(2, 3).Text); got != "right-entry" {
+	if got := string(pane.GetCell(2, 0).Text); got != "right-entry" {
 		t.Fatalf("right pane first entry = %q after copy", got)
 	}
 }
@@ -346,7 +346,7 @@ func TestRenameUnchangedThenRefreshBothPanes(t *testing.T) {
 	form.GetFormItem(0).(*tview.InputField).SetText("renamed")
 	pressOperationButton(app, form.GetButton(0))
 	for _, panel := range []*tview.Table{table, app.BetaPanel.GraphicElement().(*tview.Table)} {
-		if got := string(panel.GetCell(2, 3).Text); got != "renamed" {
+		if got := string(panel.GetCell(2, 0).Text); got != "renamed" {
 			t.Fatalf("pane entry = %q after rename", got)
 		}
 	}
@@ -516,7 +516,7 @@ func TestMoveBetweenPanesAndCancelConfirmation(t *testing.T) {
 	} {
 		app.tviewApp.SetFocus(tc.source)
 		for row := 2; row < tc.source.GetRowCount(); row++ {
-			if string(tc.source.GetCell(row, 3).Text) == filepath.Base(tc.from) {
+			if string(tc.source.GetCell(row, 0).Text) == filepath.Base(tc.from) {
 				tc.source.Select(row, 0)
 				break
 			}
@@ -543,7 +543,7 @@ func TestMoveBetweenPanesAndCancelConfirmation(t *testing.T) {
 		for pane, present := range map[*tview.Table]bool{tc.source: false, tc.target: true} {
 			found := false
 			for row := 2; row < pane.GetRowCount(); row++ {
-				if string(pane.GetCell(row, 3).Text) == filepath.Base(tc.from) {
+				if string(pane.GetCell(row, 0).Text) == filepath.Base(tc.from) {
 					found = true
 				}
 			}

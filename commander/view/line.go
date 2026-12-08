@@ -41,3 +41,9 @@ func DrawLine(screen tcell.Screen, x, y, width int, text string, style tcell.Sty
 	text = displaywidth.TruncateString(SingleLine(text), width, "…")
 	screen.PutStrStyled(x, y, text+strings.Repeat(" ", width-displaywidth.String(text)), style)
 }
+
+const SizeWarning = "Terminal too small (minimum 80 × 36)"
+
+func BelowMinimum(width, height int) bool {
+	return width < 80 || height < 36
+}

@@ -87,11 +87,9 @@ func (app *Application) addNamespaceHeader() {
 			explorer.picker = explorer.openPicker()
 		}
 	}
-	for _, button := range []*tview.Button{explorer.header, explorer.headerRoot} {
-		button.SetSelectedFunc(open)
-		app.theme.StyleButton(button)
-		app.flexLayout.AddItem(button, 1, 0, false)
-	}
+	explorer.header.SetSelectedFunc(open)
+	app.theme.StyleButton(explorer.header)
+	app.flexLayout.AddItem(explorer.header, 1, 0, false)
 	app.closeNamespace = func() {
 		if explorer.picker != nil {
 			explorer.picker.close()
@@ -122,7 +120,7 @@ func (app *Application) addNamespaceHeader() {
 
 func (e *namespaceExplorer) updateHeader() {
 	if e.active == nil {
-		e.header.SetLabel("Current namespace  [Ctrl+N]")
+		e.header.SetLabel("9ofm | Current namespace: Local  [Ctrl+N]")
 		e.headerRoot.SetLabel("Local root /")
 		return
 	}
@@ -130,7 +128,7 @@ func (e *namespaceExplorer) updateHeader() {
 	if e.readError != nil {
 		label = "9P unavailable · PID " + e.activePID + " unverified"
 	}
-	e.header.SetLabel(label + "  [Ctrl+N]")
+	e.header.SetLabel("9ofm | Ctrl+N Context | " + label + " | " + tview.Escape(e.activeEndpoint))
 	root := "Root /"
 	if e.activeRoot != "" {
 		root = "Claimed root " + e.activeRoot

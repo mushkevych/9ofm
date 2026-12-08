@@ -43,10 +43,10 @@ func TestMoveReportsPartialCompletionAndRefreshesPanes(t *testing.T) {
 	}
 	assertOperationFile(t, source, "fixture")
 	assertOperationFile(t, target, "fixture")
-	if got := string(sourcePane.GetCell(3, 3).Text); got != "marker" {
+	if got := string(sourcePane.GetCell(3, 0).Text); got != "marker" {
 		t.Fatalf("source pane did not refresh: %q", got)
 	}
-	if got := string(targetPane.GetCell(2, 3).Text); got != "left-entry" {
+	if got := string(targetPane.GetCell(2, 0).Text); got != "left-entry" {
 		t.Fatalf("destination pane did not refresh: %q", got)
 	}
 	fileOperationKey(app, tcell.KeyEscape)
