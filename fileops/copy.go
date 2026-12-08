@@ -46,8 +46,61 @@ func (created *copyArtifacts) copy(ctx context.Context, source, destination stri
 		return created.copyRegularFile(ctx, source, destination, info, nil)
 	}
 
-	parent := filepath.Dir(destination)
-	for dir := parent; ; dir = filepath.Dir(dir) {
+	return created.copyTree(ctx, source, destination, info)
+}
+
+func (created *copyArtifacts) copyTree(ctx context.Context, source, destination string, info os.FileInfo) error {
+	if _, err := os.Lstat(destination); err == nil {
+		return &os.PathError{Op: "copy", Path: destination, Err: fs.ErrExist}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := checkTreeDestination(source, destination, info); err != nil {
+		return err
+	}
+	parent, err := moveParent(destination)
+	if err != nil {
+		return err
+	}
+	root, err := makeTreeStage(ctx, created, parent)
+	if err != nil {
+		return err
+	}
+	if err := created.copyDirectory(ctx, source, root, info, nil); err != nil {
+		return err
+	}
+	if err := errors.Join(root.check(), ctx.Err()); err != nil {
+		return errors.Join(err, created.resetDirectories())
+	}
+	if err := renameNoReplace(root.path, destination); err != nil {
+		if root.check() != nil {
+			// Publication may have happened. Never remove an unverified path.
+			created.uncertain = append(created.uncertain, root.path, destination)
+			created.entries = nil
+			return fmt.Errorf("copy publication uncertain; inspect %q and %q: %w", root.path, destination, err)
+		}
+		return errors.Join(err, created.resetDirectories())
+	}
+	if err := checkSource(destination, root.info, os.Lstat); err != nil {
+		created.entries = nil
+		created.uncertain = append(created.uncertain, destination)
+		return fmt.Errorf("verify copied directory %q: %w", destination, err)
+	}
+	return nil
+}
+
+func (created copyArtifacts) resetDirectories() error {
+	var err error
+	for _, artifact := range created.entries {
+		if artifact.info.IsDir() && artifact.check() == nil {
+			err = errors.Join(err, os.Chmod(artifact.path, 0700))
+		}
+	}
+	return err
+}
+
+func checkTreeDestination(source, destination string, info os.FileInfo) error {
+	for dir := filepath.Dir(destination); ; dir = filepath.Dir(dir) {
 		ancestor, err := os.Stat(dir)
 		if err != nil {
 			return err
@@ -60,14 +113,7 @@ func (created *copyArtifacts) copy(ctx context.Context, source, destination stri
 		}
 	}
 
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	root, err := created.makeDirectory(destination, nil)
-	if err != nil {
-		return err
-	}
-	return created.copyDirectory(ctx, source, root, info)
+	return nil
 }
 
 type copyArtifact struct {
@@ -143,7 +189,7 @@ func (created copyArtifacts) remove() ([]string, error) {
 	return retained, cleanupErr
 }
 
-func (created *copyArtifacts) copyDirectory(ctx context.Context, source string, destination *copyArtifact, sourceInfo os.FileInfo) error {
+func (created *copyArtifacts) copyDirectory(ctx context.Context, source string, destination *copyArtifact, sourceInfo os.FileInfo, tree *treeMove) error {
 	var directories []copiedDirectory
 	var copyEntries func(string, *copyArtifact, os.FileInfo, []os.FileInfo) error
 	copyEntries = func(from string, to *copyArtifact, info os.FileInfo, parents []os.FileInfo) error {
@@ -151,6 +197,9 @@ func (created *copyArtifacts) copyDirectory(ctx context.Context, source string, 
 			return err
 		}
 		directories = append(directories, copiedDirectory{to, info.Mode().Perm()})
+		if tree != nil {
+			tree.add(from, info, to)
+		}
 		parents = append(parents, info)
 
 		entries, err := direntries.Read(localDirectory{os.DirFS(from)}, ".")
@@ -163,7 +212,19 @@ func (created *copyArtifacts) copyDirectory(ctx context.Context, source string, 
 			}
 			child := filepath.Join(from, entry.Name)
 			target := filepath.Join(to.path, entry.Name)
-			info := entry.Info
+			childInfo := entry.Info
+			if tree != nil {
+				if err := tree.eligible(child, childInfo, info); err != nil {
+					return err
+				}
+				if !childInfo.IsDir() {
+					if err := tree.copyFile(ctx, created, child, target, childInfo, to); err != nil {
+						return err
+					}
+					continue
+				}
+			}
+			info := childInfo
 			if !info.IsDir() {
 				if err := created.copyRegularFile(ctx, child, target, info, to); err != nil {
 					return err
@@ -199,7 +260,12 @@ func (created *copyArtifacts) copyDirectory(ctx context.Context, source string, 
 	// Apply source permissions only after the tree is complete, children first.
 	for i := len(directories) - 1; i >= 0; i-- {
 		dir := directories[i]
-		if err := dir.chmod(dir.mode); err != nil {
+		err := dir.chmod(dir.mode)
+		if err == nil && tree != nil {
+			err = tree.setDirectoryTime(dir.artifact)
+		}
+		if err != nil {
+			err = errors.Join(err, dir.chmod(0700))
 			// Restore access to directories already changed so the caller can clean up.
 			for j := i + 1; j < len(directories); j++ {
 				if restoreErr := directories[j].chmod(0700); restoreErr != nil {

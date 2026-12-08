@@ -75,14 +75,12 @@ func TestMovePlan9BindAlias(t *testing.T) {
 }
 
 func TestMovePlan9RefusesUnsupportedEntries(t *testing.T) {
-	for _, name := range []string{"directory", "append-only", "control"} {
+	for _, name := range []string{"append-only", "control"} {
 		t.Run(name, func(t *testing.T) {
 			r := stagedFixture(t, []byte("ordinary"))
 			path := filepath.Join(filepath.Dir(r.Source), name)
 			var err error
 			switch name {
-			case "directory":
-				err = os.Mkdir(path, 0700)
 			case "append-only":
 				err = os.WriteFile(path, []byte("append"), os.ModeAppend|0600)
 			case "control":
@@ -110,4 +108,39 @@ func TestMovePlan9RefusesUnsupportedEntries(t *testing.T) {
 			assertNoMoveStage(t, r)
 		})
 	}
+}
+
+func TestMoveTreeRefusesPlan9BindBoundary(t *testing.T) {
+	r := treeFixture(t)
+	branch := filepath.Join(r.Source, "empty")
+	external := t.TempDir()
+	marker := filepath.Join(external, "keep")
+	if err := os.WriteFile(marker, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Bind(external, branch, syscall.MREPL|syscall.MCREATE); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := syscall.Unmount("", branch); err != nil {
+			t.Error(err)
+		}
+	})
+	if result, err := Move(context.Background(), r); err == nil || result.Changed {
+		t.Fatalf("move through bind = %+v, %v", result, err)
+	}
+	assertMoveData(t, marker, []byte("outside"))
+	if !absent(r.Destination) {
+		t.Fatal("unexpected destination")
+	}
+	assertNoMoveStage(t, r)
+}
+
+func TestMoveTreeNativePlan9(t *testing.T) {
+	r := treeFixture(t)
+	result, err := Move(context.Background(), r)
+	if err != nil || !result.Published || len(result.Removed) == 0 || !absent(r.Source) {
+		t.Fatalf("move = %+v, %v", result, err)
+	}
+	assertMoveData(t, filepath.Join(r.Destination, "deep/a/b/c/payload"), bytes.Repeat([]byte("tree data"), 6000))
 }

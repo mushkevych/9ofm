@@ -77,6 +77,9 @@ func moveWith(ctx context.Context, r Request, ops movePrimitives) (Result, error
 		return Result{}, r.failure(PhaseRename, err)
 	}
 
+	if r.ExpectedSource.IsDir() {
+		return moveTree(ctx, r, from, to, ops)
+	}
 	return moveStaged(ctx, r, from, to, ops)
 }
 
@@ -166,6 +169,12 @@ type preparedMove struct {
 }
 
 func prepareMove(ctx context.Context, r Request, parent *copyArtifact, created *copyArtifacts, ops movePrimitives) (preparedMove, Phase, error) {
+	return prepareFile(ctx, r, ops, func(input io.Reader) (*copyArtifact, int64, error) {
+		return createMoveStage(ctx, created, input, parent)
+	})
+}
+
+func prepareFile(ctx context.Context, r Request, ops movePrimitives, create func(io.Reader) (*copyArtifact, int64, error)) (preparedMove, Phase, error) {
 	if err := ctx.Err(); err != nil {
 		return preparedMove{}, PhaseStage, err
 	}
@@ -181,7 +190,7 @@ func prepareMove(ctx context.Context, r Request, parent *copyArtifact, created *
 	if size := before.Size(); size < math.MaxInt64 && size >= 0 {
 		reader = io.LimitReader(input, size+1)
 	}
-	stage, n, err := createMoveStage(ctx, created, io.TeeReader(reader, digest), parent)
+	stage, n, err := create(io.TeeReader(reader, digest))
 	if err != nil {
 		phase := PhaseStage
 		if stage != nil {

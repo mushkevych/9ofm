@@ -21,6 +21,8 @@ type Result struct {
 	Changed bool
 	// Published reports that a staged move reached the destination.
 	Published bool
+	// Removed lists source paths removed during a recursive move.
+	Removed []string
 	// Retained contains destination paths that may still hold incomplete copy
 	// artifacts after an error. Ownership of an uncertain path is not assumed.
 	Retained []string

@@ -3,6 +3,8 @@ package commander
 import (
 	"fmt"
 	"strings"
+
+	"github.com/mushkevych/9ofm/internal/rcwords"
 )
 
 type namespaceDescription struct {
@@ -35,7 +37,7 @@ func parseNamespaceDescription(raw string) namespaceDescription {
 
 func parseNamespaceRecord(number int, line string) namespaceRecord {
 	record := namespaceRecord{Line: number, Raw: line}
-	words, err := namespaceWords(line)
+	words, err := rcwords.Split(line)
 	if err != nil {
 		record.Diagnostic = err.Error()
 		return record
@@ -43,19 +45,19 @@ func parseNamespaceRecord(number int, line string) namespaceRecord {
 	if len(words) == 0 {
 		return record
 	}
-	record.Kind = words[0].text
+	record.Kind = words[0].Text
 	args := words[1:]
 	switch record.Kind {
 	case "cd":
-		if len(args) != 1 || args[0].text == "" {
+		if len(args) != 1 || args[0].Text == "" {
 			record.Diagnostic = "cd requires a working directory"
 			break
 		}
-		record.Target = args[0].text
+		record.Target = args[0].Text
 	case "bind", "mount":
-		for len(args) > 0 && !args[0].quoted && strings.HasPrefix(args[0].text, "-") {
-			record.Flags += strings.TrimPrefix(args[0].text, "-")
-			if args[0].text == "-" {
+		for len(args) > 0 && !args[0].Quoted && strings.HasPrefix(args[0].Text, "-") {
+			record.Flags += strings.TrimPrefix(args[0].Text, "-")
+			if args[0].Text == "-" {
 				record.Diagnostic = "empty flag group"
 				return record
 			}
@@ -70,12 +72,12 @@ func parseNamespaceRecord(number int, line string) namespaceRecord {
 			record.Diagnostic = "cache flag requires a mount"
 		case len(args) < 2 || len(args) > 3 || (record.Kind == "bind" && len(args) != 2):
 			record.Diagnostic = "invalid number of operands"
-		case args[0].text == "" || args[1].text == "":
+		case args[0].Text == "" || args[1].Text == "":
 			record.Diagnostic = "source and target paths are required"
 		default:
-			record.Source, record.Target = args[0].text, args[1].text
+			record.Source, record.Target = args[0].Text, args[1].Text
 			if len(args) == 3 {
-				record.Spec = args[2].text
+				record.Spec = args[2].Text
 			}
 			if record.Kind == "mount" {
 				record.Channel = describeNamespaceChannel(record.Source)
@@ -97,42 +99,6 @@ func describeNamespaceChannel(source string) string {
 		// The namespace text does not say whether the kernel printed a service name or the channel path.
 		return "channel type unknown"
 	}
-}
-
-type namespaceWord struct {
-	text   string
-	quoted bool
-}
-
-func namespaceWords(line string) ([]namespaceWord, error) {
-	const separators = " \t\r"
-	var words []namespaceWord
-	for line = strings.TrimLeft(line, separators); line != ""; line = strings.TrimLeft(line, separators) {
-		var word strings.Builder
-		var quoted, inQuote bool
-		i := 0
-		for i < len(line) && (inQuote || !strings.ContainsRune(separators, rune(line[i]))) {
-			if line[i] != '\'' {
-				word.WriteByte(line[i])
-				i++
-				continue
-			}
-			quoted = true
-			if inQuote && i+1 < len(line) && line[i+1] == '\'' {
-				word.WriteByte('\'')
-				i += 2
-				continue
-			}
-			inQuote = !inQuote
-			i++
-		}
-		if inQuote {
-			return nil, fmt.Errorf("unterminated Plan 9 quote")
-		}
-		words = append(words, namespaceWord{word.String(), quoted})
-		line = line[i:]
-	}
-	return words, nil
 }
 
 func (description namespaceDescription) topology() string {

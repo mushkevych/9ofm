@@ -79,3 +79,13 @@ The F6 dialog offers a separate Replace confirmation for two existing, distinct 
 - The README documents manual recovery. The JSON-lines record captures native identities and parent mount information. A recovery phase is evidence to reconcile with the original namespace and current entries. Recovery records are not replayed automatically.
 
 The commit subject is `Add explicit recoverable file replacement`.
+
+## Increment 9 — Stage and move directory trees
+
+Copy stages a directory under a unique sibling name and publishes it with exclusive rename. It retains existing union-read behavior. Recursive Move reuses the traversal, verifies transferred files and tree manifests, and checks namespace boundaries and entry identities before removing source entries individually, leaves first. It keeps the complete destination if deletion stops partway. Directory replacement and merging remain unavailable.
+
+- macOS ARM64 tests and host and Plan 9 static analysis passed. Host module statement coverage was 76.9%. Plan 9 and Linux AMD64 cross-builds passed.
+- All five test binaries passed on 9front AMD64 in QEMU. Tests covered nested and empty trees, a bind boundary, a move into a descendant, collision at publication, partial transfer, source changes, and partial source deletion. Existing bind and union Copy regressions passed. No interactive terminal smoke test ran.
+- The README documents directory eligibility and partial results. Mount guards and path identity checks narrow races with external processes. The operation does not provide snapshot consistency during concurrent changes.
+
+The commit subject is `Stage and verify recursive directory moves`.

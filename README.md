@@ -102,6 +102,17 @@ paths before retrying. The dialog reports any staging path that may need
 inspection. Use **Cancel** or `Esc` before confirming. Once confirmed, the
 transfer runs synchronously.
 
+### Moving directory trees
+
+Same-directory directory moves use native rename. When a directory needs
+copy-and-remove, 9ofm stages the tree, verifies the directory entries and
+file contents, then publishes the root. It rejects nested mounts, ambiguous
+bind or union paths, symlinks, and special files on this path. Existing
+destination directories are refused, without merging their contents.
+A failure during source removal leaves the published tree available and
+reports how many source entries were removed before the failure. A partially
+removed source tree should be inspected before retrying.
+
 ### Replacing an existing file
 
 In the F6 dialog, enter an existing regular file and choose **Replace…**.
