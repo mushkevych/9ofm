@@ -118,4 +118,9 @@ prepopulated queries, both reopen routes, replacement of a blocked search,
 sorting and selection across batches and resize, horizontal and mouse
 scrolling, and the full-width Graphite footer. Opening, navigating to, and
 operating on result entries remain in Increments 5 and 6.
-The Plan 9 AMD64 cross-build and eight native suites passed in QEMU.
+The Plan 9 AMD64 cross-build and eight native suites passed in QEMU. A
+native 9front serial smoke test passed at 80×36 and 120×48 using raw F11,
+F9, and F10 sequences to start, reopen, sort, and leave results. Physical
+key delivery in graphical vt and Drawterm remains unverified.
+
+Implementation commit: `c0d3bd2`.
