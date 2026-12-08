@@ -90,10 +90,18 @@ loaded or last-saved version. The check is optimistic. Another process can
 still change the file between the final check and replacement. A reported
 conflict leaves the buffer available so you can recover your edits.
 
-Saving is unavailable on 9front and mounted 9P filesystems. Plan 9's
-`wstat` rejects a rename over an existing name, and Go's Plan 9 rename
-removes the destination before attempting that operation. On those
-filesystems the editor offers **Discard** and **Cancel**.
+On 9front, the editor saves eligible files in the current namespace using
+the same backup and recovery journal as F6 Replace. The save stages a
+sibling file, checks that its bytes, permissions, owner, and group are
+correct, moves the original to a backup, then publishes the staged file.
+This sequence is non-atomic. If publication fails and the original name is
+available, 9ofm attempts to restore the backup. Recovery messages identify
+any retained paths. The journal location is set by `9OFM_RECOVERY_DIR`.
+
+Read-only attached exports, separately bound files, and synthetic entries
+are ineligible for saving. A writable 9P server must support the staging
+and exclusive rename operations. If a save cannot be verified, the
+Editor retains your modified buffer.
 
 ## Moving files
 

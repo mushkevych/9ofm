@@ -28,6 +28,18 @@ type journalEntry struct {
 	Stat string `json:"native_stat"`
 }
 
+// RecoveryDirectory resolves the shared replacement journal location.
+func RecoveryDirectory() (string, error) {
+	if directory := os.Getenv("9OFM_RECOVERY_DIR"); directory != "" {
+		return directory, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".9ofm", "recovery"), nil
+}
+
 func newReplaceJournal(directory string, x replacement) (replaceJournal, error) {
 	if !filepath.IsAbs(directory) {
 		return replaceJournal{}, errors.New("replacement requires an absolute recovery directory")

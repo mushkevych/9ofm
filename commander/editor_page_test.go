@@ -261,6 +261,7 @@ func TestF4EditorExitAndPermissions(t *testing.T) {
 }
 
 func TestF4SaveRoutesAndConflicts(t *testing.T) {
+	t.Setenv("9OFM_RECOVERY_DIR", filepath.Join(t.TempDir(), "recovery"))
 	t.Setenv("9OFM_VIEW_MAX_BYTES", "64")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "source")
@@ -301,22 +302,11 @@ func TestF4SaveRoutesAndConflicts(t *testing.T) {
 	editor := checkPage(fileEditorPage).(*view.EditorPage)
 	editor.SetRect(0, 0, 80, 8)
 	key(tcell.KeyRune, "A", tcell.ModNone)
-	if app.editorFile.SaveUnavailable() != nil {
+	if unavailable := app.editorFile.SaveUnavailable(); unavailable != nil {
 		if runtime.GOOS != "plan9" {
-			t.Skipf("save unavailable on test filesystem: %v", app.editorFile.SaveUnavailable())
+			t.Skipf("save unavailable on test filesystem: %v", unavailable)
 		}
-		key(tcell.KeyF2, "", tcell.ModNone)
-		checkPage(fileEditorPage)
-		if !editor.Dirty() {
-			t.Fatal("unsupported save lost changes")
-		}
-		checkDisk("原文\r\n")
-		key(tcell.KeyF10, "", tcell.ModNone)
-		dialog := checkPage(viewerDialogPage).(*view.Dialog)
-		if got := dialog.GetForm().GetButtonCount(); got != 2 {
-			t.Fatalf("unsupported save offered %d exit choices", got)
-		}
-		return
+		t.Fatalf("save unavailable on test filesystem: %v", unavailable)
 	}
 
 	key(tcell.KeyF2, "", tcell.ModNone)

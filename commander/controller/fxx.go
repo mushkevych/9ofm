@@ -351,13 +351,9 @@ func (c *FxxController) confirmReplace(op fileOperation, target string) error {
 	modal.SetText(tview.Escape(fmt.Sprintf(
 		"Move %q to %q and replace the existing file? Replacement uses a backup and is not atomic.", op.path, target)))
 	c.confirmFileOperation("formReplace", modal, op, func() error {
-		directory := os.Getenv("9OFM_RECOVERY_DIR")
-		if directory == "" {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			directory = filepath.Join(home, ".9ofm", "recovery")
+		directory, err := fileops.RecoveryDirectory()
+		if err != nil {
+			return err
 		}
 		request := fileops.ReplaceRequest{Request: op.request(target), ExpectedDestination: info, JournalDirectory: directory}
 		return c.runOperation("Replace", target, op, func(ctx context.Context) (fileops.Result, error) {

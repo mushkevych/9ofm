@@ -105,8 +105,10 @@ func (app *Application) openSelectedText(editing bool) {
 			if !page.Dirty() {
 				return
 			}
-			if err := file.Save(page.EditedBytes()); err != nil {
-				app.showViewerError("Cannot save "+path+"\n"+err.Error(), page)
+			saveErr := file.Save(page.EditedBytes())
+			var warning *model.EditorSaveWarning
+			if saveErr != nil && !errors.As(saveErr, &warning) {
+				app.showViewerError("Cannot save "+path+"\n"+saveErr.Error(), page)
 				return
 			}
 			page.MarkSaved()
@@ -117,7 +119,10 @@ func (app *Application) openSelectedText(editing bool) {
 				restore = focus
 			}
 			if refreshErr != nil {
-				app.showViewerError("File saved. Refresh failed.\n"+refreshErr.Error(), restore)
+				refreshErr = fmt.Errorf("refresh failed: %w", refreshErr)
+			}
+			if err := errors.Join(saveErr, refreshErr); err != nil {
+				app.showViewerError("File saved.\n"+err.Error(), restore)
 			}
 		}
 		page, err = view.NewFileEditor(path, string(data), search, func(query string, submit func(string, string)) {

@@ -156,7 +156,7 @@ GOOS=plan9 GOARCH=amd64 go build ./...
 
 ### Increment 4 — Save and conflict protection
 
-- [x] Safe saves and conflict protection on supported filesystems (`f527513`). Plan 9 and mounted 9P safely refuse replacement.
+- [x] Safe saves and conflict protection on supported filesystems (`f527513`). The initial implementation refused Plan 9 and mounted 9P replacement. The follow-up below adds 9front saves.
 
 **Scope:** complete F4 with working SAVE and safe exit behavior.
 
@@ -240,3 +240,13 @@ Stop after the requested increment for review. If a prerequisite fails, report t
 ## 9. Decisions requiring verification
 
 This plan proposes a shared editor engine for F3/F4, full-screen pages, scoped function-key bindings, a 4 MiB initial file limit, and conservative save behavior. These are design defaults, not verified requirements of the repository. The exact editor API, pinned dependency compatibility, read-only enforcement, syntax asset handling and 9front runtime/save support must be established in the increments above. The plan does not assert that the candidate library currently builds or runs on 9front.
+
+
+## Follow-up — Recoverable 9front saves
+
+F2, Ctrl+S, the footer Save action, and Save on exit now use the F6 Replace
+backup and journal flow on 9front. The editor verifies the staged bytes
+and checks the original file and parent again before replacement. A
+verified publication updates the editor baseline even when recovery
+cleanup leaves a warning. Failed or uncertain saves retain the edited
+buffer. See the README for mount eligibility and recovery behavior.
