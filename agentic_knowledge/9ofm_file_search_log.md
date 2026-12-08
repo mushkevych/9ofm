@@ -62,3 +62,5 @@ publisher and registry suites passed on 9front in QEMU. Coverage includes
 component-boundary exclusions, explicit opt-in, union aliases and cycles,
 descendant errors, all four traversal limits, bounded reads, symlink
 handling on the host, and a search through a live read-only 9P attachment.
+
+Implementation commit: `296bd12`.
