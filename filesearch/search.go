@@ -1,6 +1,7 @@
 package filesearch
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -27,16 +28,21 @@ type Result struct {
 	Info      fs.FileInfo
 }
 
-type Report struct {
-	Results            []Result
+type Progress struct {
+	Matches            int
 	ScannedEntries     int
 	ScannedDirectories int
 	PolicySkips        int
 	CycleSkips         int
 	ErrorCount         int
-	Issues             []Issue
 	// Limit names the limit that stopped traversal or, otherwise, pruned a subtree.
 	Limit string
+}
+
+type Report struct {
+	Progress
+	Results []Result
+	Issues  []Issue
 	// Complete means all eligible directories were searched.
 	Complete bool
 }
@@ -49,6 +55,25 @@ func Search(reader Reader, id ContextID, namespace Namespace, query Query) (Repo
 }
 
 func search(reader Reader, id ContextID, namespace Namespace, query Query, budget limits) (Report, error) {
+	var results []Result
+	report, err := walkSearch(context.Background(), reader, id, namespace, query, budget, func(result Result) error {
+		results = append(results, result)
+		return nil
+	}, nil)
+	report.Results = results
+	return report, err
+}
+
+// Walk streams matches and reports counters without retaining result rows.
+// Callbacks run on the calling goroutine. Cancellation is checked between
+// filesystem calls; it cannot interrupt a backend call already in progress.
+func Walk(ctx context.Context, reader Reader, id ContextID, namespace Namespace, query Query,
+	emit func(Result) error, progress func(Progress)) (Report, error) {
+	return walkSearch(ctx, reader, id, namespace, query, defaultLimits, emit, progress)
+}
+
+func walkSearch(ctx context.Context, reader Reader, id ContextID, namespace Namespace, query Query,
+	budget limits, emit func(Result) error, progress func(Progress)) (Report, error) {
 	root, match, err := query.prepare()
 	if err != nil {
 		return Report{}, err
@@ -59,17 +84,22 @@ func search(reader Reader, id ContextID, namespace Namespace, query Query, budge
 	if namespace != HostNamespace && namespace != Plan9Namespace {
 		return Report{}, fmt.Errorf("unknown search namespace policy %d", namespace)
 	}
-	w := walker{reader: reader, id: id, namespace: namespace, query: query, match: match, budget: budget}
+	w := walker{ctx: ctx, emit: emit, progress: progress, reader: reader, id: id, namespace: namespace, query: query, match: match, budget: budget}
 	info, err := w.validateRoot(root)
 	if err != nil {
-		return w.report, err
+		return w.report, errors.Join(ctx.Err(), err)
 	}
 	err = w.walk(root, info, nil)
+	err = errors.Join(ctx.Err(), w.emitErr, err)
 	w.report.Complete = err == nil && w.report.Limit == "" && w.report.ErrorCount == 0 && w.report.CycleSkips == 0
 	return w.report, err
 }
 
 type walker struct {
+	ctx       context.Context
+	emit      func(Result) error
+	progress  func(Progress)
+	emitErr   error
 	reader    Reader
 	id        ContextID
 	namespace Namespace
@@ -78,6 +108,12 @@ type walker struct {
 	budget    limits
 	report    Report
 	stopped   bool
+}
+
+func (w *walker) publishProgress() {
+	if w.progress != nil {
+		w.progress(w.report.Progress)
+	}
 }
 
 func (w *walker) excludes(absolute string) bool {
@@ -93,6 +129,9 @@ func (w *walker) validateRoot(root string) (fs.FileInfo, error) {
 	// does not silently redirect the search.
 	name := ""
 	for component := range strings.SplitSeq(relativePath(root), "/") {
+		if err := w.ctx.Err(); err != nil {
+			return nil, err
+		}
 		name = path.Join(name, component)
 		current, err := w.reader.Lstat(name)
 		if err != nil {
@@ -112,9 +151,13 @@ type directory struct {
 }
 
 func (w *walker) walk(dir string, info fs.FileInfo, ancestors []fs.FileInfo) error {
+	if err := w.ctx.Err(); err != nil {
+		return err
+	}
 	for _, ancestor := range ancestors {
 		if sameDirectory(info, ancestor) {
 			w.report.CycleSkips++
+			w.publishProgress()
 			return nil
 		}
 	}
@@ -128,15 +171,22 @@ func (w *walker) walk(dir string, info fs.FileInfo, ancestors []fs.FileInfo) err
 	}
 	ancestors = append(ancestors, info)
 	w.report.ScannedDirectories++
+	w.publishProgress()
 	var children []directory
 	seen := make(map[string]struct{})
 	err := w.enumerate(dir, info, func(entry fs.DirEntry) bool {
+		if w.ctx.Err() != nil {
+			return false
+		}
 		child := w.inspect(dir, entry.Name(), seen)
 		if child.info != nil {
 			children = append(children, child)
 		}
-		return !w.stopped
+		return !w.stopped && w.ctx.Err() == nil
 	})
+	if w.ctx.Err() != nil {
+		return w.ctx.Err()
+	}
 	if err != nil {
 		if len(ancestors) == 1 {
 			return fmt.Errorf("enumerate search root %q: %w", dir, err)
@@ -144,7 +194,7 @@ func (w *walker) walk(dir string, info fs.FileInfo, ancestors []fs.FileInfo) err
 		w.issue(dir, err)
 	}
 	for _, child := range children {
-		if w.stopped {
+		if w.stopped || w.ctx.Err() != nil {
 			break
 		}
 		// A descendant may have disappeared or changed since enumeration.
@@ -170,6 +220,7 @@ func (w *walker) inspect(dir, name string, seen map[string]struct{}) directory {
 		return directory{}
 	}
 	w.report.ScannedEntries++
+	w.publishProgress()
 	if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "/\x00") {
 		w.issue(dir, fmt.Errorf("invalid directory entry name %q", name))
 		return directory{}
@@ -184,6 +235,7 @@ func (w *walker) inspect(dir, name string, seen map[string]struct{}) directory {
 	fullPath := path.Join(dir, name)
 	if w.excludes(fullPath) {
 		w.report.PolicySkips++
+		w.publishProgress()
 		return directory{}
 	}
 	// Resolve through the namespace once per name. A union may enumerate
@@ -193,13 +245,24 @@ func (w *walker) inspect(dir, name string, seen map[string]struct{}) directory {
 		w.issue(fullPath, err)
 		return directory{}
 	}
+	if w.ctx.Err() != nil {
+		return directory{}
+	}
 	isDir := info.IsDir()
 	if ((isDir && w.query.IncludeDirectories) || (!isDir && w.query.IncludeFiles)) && w.match(name) {
-		if len(w.report.Results) >= w.budget.results {
+		if w.report.Matches >= w.budget.results {
 			w.limit("results", true)
 			return directory{}
 		}
-		w.report.Results = append(w.report.Results, Result{ContextID: w.id, FullPath: fullPath, Info: info})
+		if w.emit != nil {
+			w.emitErr = w.emit(Result{ContextID: w.id, FullPath: fullPath, Info: info})
+			if w.emitErr != nil {
+				w.stopped = true
+				return directory{}
+			}
+		}
+		w.report.Matches++
+		w.publishProgress()
 	}
 	if isDir && w.query.Recursive {
 		return directory{fullPath, info}
@@ -209,6 +272,7 @@ func (w *walker) inspect(dir, name string, seen map[string]struct{}) directory {
 
 func (w *walker) issue(path string, err error) {
 	w.report.ErrorCount++
+	w.publishProgress()
 	if len(w.report.Issues) < maxErrorDetails {
 		w.report.Issues = append(w.report.Issues, Issue{Path: path, Err: err})
 	}
@@ -226,6 +290,9 @@ func directoryChanged(expected, current fs.FileInfo) bool {
 }
 
 func (w *walker) enumerate(dir string, expected fs.FileInfo, visit func(fs.DirEntry) bool) (err error) {
+	if err := w.ctx.Err(); err != nil {
+		return err
+	}
 	name := relativePath(dir)
 	if opener, ok := w.reader.(directoryOpener); ok {
 		file, err := opener.OpenDirectory(name)
@@ -233,8 +300,11 @@ func (w *walker) enumerate(dir string, expected fs.FileInfo, visit func(fs.DirEn
 			return err
 		}
 		if err == nil {
-			return enumerateOpen(file, expected, visit)
+			return enumerateOpen(w.ctx, file, expected, visit)
 		}
+	}
+	if err := w.ctx.Err(); err != nil {
+		return err
 	}
 	entries, err := w.reader.ReadDir(name)
 	for _, entry := range entries {
@@ -245,8 +315,11 @@ func (w *walker) enumerate(dir string, expected fs.FileInfo, visit func(fs.DirEn
 	return err
 }
 
-func enumerateOpen(file fs.ReadDirFile, expected fs.FileInfo, visit func(fs.DirEntry) bool) (err error) {
+func enumerateOpen(ctx context.Context, file fs.ReadDirFile, expected fs.FileInfo, visit func(fs.DirEntry) bool) (err error) {
 	defer func() { err = errors.Join(err, file.Close()) }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	current, err := file.Stat()
 	if err != nil {
 		return err
@@ -255,6 +328,9 @@ func enumerateOpen(file fs.ReadDirFile, expected fs.FileInfo, visit func(fs.DirE
 		return fmt.Errorf("directory changed before enumeration")
 	}
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		entries, err := file.ReadDir(directoryBatch)
 		for _, entry := range entries {
 			if !visit(entry) {

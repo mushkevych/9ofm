@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -46,6 +47,14 @@ func NewReadOnlyDirectorySession(root DirectoryReader) FilesystemSession {
 // Search searches entries using this session's namespace-relative paths.
 func (s FilesystemSession) Search(query filesearch.Query) (filesearch.Report, error) {
 	return filesearch.Search(s.root, s.id, s.namespace, query)
+}
+
+func (s FilesystemSession) ContextID() filesearch.ContextID { return s.id }
+
+// WalkSearch streams entries from this filesystem session.
+func (s FilesystemSession) WalkSearch(ctx context.Context, query filesearch.Query,
+	emit func(filesearch.Result) error, progress func(filesearch.Progress)) (filesearch.Report, error) {
+	return filesearch.Walk(ctx, s.root, s.id, s.namespace, query, emit, progress)
 }
 
 type DirectoryReader interface {

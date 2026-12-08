@@ -64,3 +64,31 @@ descendant errors, all four traversal limits, bounded reads, symlink
 handling on the host, and a search through a live read-only 9P attachment.
 
 Implementation commit: `296bd12`.
+
+## Increment 3 — Background execution and cancellation
+
+The controller captures a filesystem session and the originating pane when
+it starts a search. One worker streams matches into a 128-entry queue, and
+the controller applies results through the existing cview event queue on a
+100 ms cadence. Only one search update may be queued at a time. Session IDs
+and worker ownership checks reject updates from replaced sessions. The
+controller retains the terminal status, counters, timestamps, and usable
+results separately from the page lifecycle.
+
+Cancellation releases a worker waiting to deliver a result. If an existing
+filesystem call is blocked, the controller stays in Cancelling until it
+returns, then retains results already accepted into the queue. A new worker
+cannot start while the previous one is still running. Context changes
+immediately invalidate old results and cancel their worker. A detached 9P
+helper is retired after that worker stops using it.
+
+An in-flight filesystem call still controls when cancellation completes.
+Attached 9P reads share the helper's request gate with pane operations.
+The F11 dialog and results panel remain part of Increment 4.
+
+The host race-enabled suite passed. Tests cover a blocked metadata read,
+bounded delivery under backpressure, cancellation with retained results,
+detachment while blocked, stale queued updates, root failure, and delivery
+through the simulated cview event loop.
+The Plan 9 AMD64 cross-build and all seven native 9front suites passed in
+QEMU, including the worker and namespace regression tests.

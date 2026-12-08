@@ -8,6 +8,7 @@ import (
 	"github.com/mushkevych/9ofm/commander/controller"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
+	"github.com/mushkevych/9ofm/filesearch"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -26,9 +27,11 @@ type Application struct {
 	flexLayout      *fileManagerLayout
 	pages           *tview.Pages
 	namespaceKey    func(*tcell.EventKey) bool
-	closeNamespace  func()
+	closeNamespace  func(<-chan struct{})
 	activeFilePanel *controller.FilePanelController
 	editorFile      *model.EditorFile
+	filesystem      model.FilesystemSession
+	searches        *controller.FileSearchController
 }
 
 func (app *Application) Renderers() []controller.Renderer {
@@ -69,6 +72,7 @@ func buildControllers(tviewApp *tview.Application, alphaRoot, betaRoot string) (
 		BottomRow:  controller.NewFxxController(tviewApp, pages),
 		flexLayout: &fileManagerLayout{Flex: tview.NewFlex(), theme: theme},
 		pages:      pages,
+		searches:   controller.NewFileSearchController(func(update func()) { tviewApp.QueueUpdateDraw(update) }),
 	}
 
 	if err := application.switchFilesystem(model.NewLocalFilesystemSession(), alphaRoot, betaRoot); err != nil {
@@ -110,10 +114,20 @@ func loadPaneView(filesystem model.FilesystemSession, path string) (*view.FileTr
 	return view.NewFileTreeView(tree)
 }
 
-func (app *Application) installFilesystem(filesystem model.FilesystemSession, views [2]*view.FileTreeView) {
+func (app *Application) installFilesystem(filesystem model.FilesystemSession, views [2]*view.FileTreeView) <-chan struct{} {
+	var detached <-chan struct{}
+	if app.filesystem.ContextID() != filesystem.ContextID() {
+		detached = app.searches.Detach(app.filesystem.ContextID())
+	}
+	app.filesystem = filesystem
 	for i, panel := range [...]*controller.FilePanelController{app.AlphaPanel, app.BetaPanel} {
 		panel.InstallFilesystem(filesystem, views[i])
 	}
+	return detached
+}
+
+func (app *Application) startFileSearch(query filesearch.Query, changed func()) error {
+	return app.searches.Start(app.filesystem, app.activeFilePanel.Name(), query, changed)
 }
 
 func (app *Application) Run() error {
@@ -123,6 +137,8 @@ func (app *Application) Run() error {
 
 func (app *Application) Close() {
 	app.BottomRow.StopOperations()
+	searchDone := app.searches.Detach(app.filesystem.ContextID())
+	app.searches.Close()
 	if app.editorFile != nil {
 		if err := app.editorFile.Close(); err != nil {
 			log.WithError(err).Error("close editor directory")
@@ -130,7 +146,7 @@ func (app *Application) Close() {
 		app.editorFile = nil
 	}
 	if app.closeNamespace != nil {
-		app.closeNamespace()
+		app.closeNamespace(searchDone)
 	}
 }
 
