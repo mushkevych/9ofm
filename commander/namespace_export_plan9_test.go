@@ -16,6 +16,7 @@ import (
 	"github.com/gdamore/tcell/v3/vt"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
+	"github.com/mushkevych/9ofm/filesearch"
 	"github.com/mushkevych/9ofm/internal/exportregistry"
 )
 
@@ -111,7 +112,7 @@ func TestNamespaceExportHelper(t *testing.T) {
 	if _, err := os.Stat(service); err != nil {
 		t.Fatalf("closing a client removed its service: %v", err)
 	}
-	session := model.NewReadOnlyDirectorySession(second)
+	session := model.NewPlan9DirectorySession(second)
 	tree, err := session.ReadFileTree("/")
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +126,14 @@ func TestNamespaceExportHelper(t *testing.T) {
 	data, err := session.ReadViewerFile("/marker", 6)
 	if err != nil || string(data) != "export" {
 		t.Fatalf("read exported file: %q, %v", data, err)
+	}
+	report, err := session.Search(filesearch.Query{
+		Root: "/", Pattern: "^nested$", Mode: filesearch.MatchRegex,
+		Recursive: true, CaseSensitive: true, IncludeDirectories: true,
+	})
+	if err != nil || !report.Complete || len(report.Results) != 1 ||
+		report.Results[0].FullPath != "/right/nested" || report.Results[0].ContextID == 0 {
+		t.Fatalf("search attached namespace: %+v, %v", report, err)
 	}
 	saved := [2]string{"/left", "/right/nested"}
 	panes, fallback, err := loadExportPaneViews(session, saved)

@@ -26,6 +26,7 @@ type Query struct {
 	IncludeFiles       bool
 	IncludeDirectories bool
 	IncludeHidden      bool
+	IncludeSystemTrees bool
 }
 
 func (q Query) prepare() (string, func(string) bool, error) {

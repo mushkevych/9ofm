@@ -719,7 +719,7 @@ func (p *namespacePicker) openExport(ctx context.Context, process processIdentit
 		p.showError(ctx, err)
 		return
 	}
-	filesystem := model.NewReadOnlyDirectorySession(export)
+	filesystem := model.NewPlan9DirectorySession(export)
 	views, fallback, err := loadExportPaneViews(filesystem, history.pathsFor(expected))
 	if err == nil {
 		err = validateNamespaceAttachment(process, service, expected, registration)

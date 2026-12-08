@@ -16,9 +16,10 @@ import (
 
 // FilesystemSession resolves logical paths against one filesystem root.
 type FilesystemSession struct {
-	root  DirectoryReader
-	local bool
-	id    filesearch.ContextID
+	root      DirectoryReader
+	local     bool
+	id        filesearch.ContextID
+	namespace filesearch.Namespace
 }
 
 var nextFilesystemContext atomic.Uint64
@@ -31,13 +32,20 @@ func NewReadOnlyFilesystemSession(root fs.FS) FilesystemSession {
 	return NewReadOnlyDirectorySession(fsDirectoryReader{root})
 }
 
+// NewPlan9DirectorySession creates a read-only session backed by 9P paths.
+func NewPlan9DirectorySession(root DirectoryReader) FilesystemSession {
+	session := NewReadOnlyDirectorySession(root)
+	session.namespace = filesearch.Plan9Namespace
+	return session
+}
+
 func NewReadOnlyDirectorySession(root DirectoryReader) FilesystemSession {
 	return FilesystemSession{root: root, id: filesearch.ContextID(nextFilesystemContext.Add(1))}
 }
 
 // Search searches entries using this session's namespace-relative paths.
-func (s FilesystemSession) Search(query filesearch.Query) ([]filesearch.Result, error) {
-	return filesearch.Search(s.root, s.id, query)
+func (s FilesystemSession) Search(query filesearch.Query) (filesearch.Report, error) {
+	return filesearch.Search(s.root, s.id, s.namespace, query)
 }
 
 type DirectoryReader interface {
@@ -51,6 +59,20 @@ type fsDirectoryReader struct{ fs.FS }
 func (r fsDirectoryReader) Stat(name string) (fs.FileInfo, error)      { return fs.Stat(r.FS, name) }
 func (r fsDirectoryReader) Lstat(name string) (fs.FileInfo, error)     { return fs.Lstat(r.FS, name) }
 func (r fsDirectoryReader) ReadDir(name string) ([]fs.DirEntry, error) { return fs.ReadDir(r.FS, name) }
+
+func (r fsDirectoryReader) OpenDirectory(name string) (fs.ReadDirFile, error) {
+	file, err := r.FS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if directory, ok := file.(fs.ReadDirFile); ok {
+		return directory, nil
+	}
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
+	return nil, errors.ErrUnsupported
+}
 
 func (s FilesystemSession) ReadOnly() bool {
 	return !s.local

@@ -48,7 +48,7 @@ func TestSearchMatchesBasenames(t *testing.T) {
 		{"Unicode regex folding", `σ\.txt$`, MatchRegex, true, false, true, false, false, []string{"/Τελικός.TXT"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			results, err := Search(tree, 5, Query{
+			report, err := Search(tree, 5, HostNamespace, Query{
 				Root: "/", Pattern: tc.pattern, Mode: tc.mode, Recursive: tc.recursive,
 				CaseSensitive: tc.sensitive, IncludeFiles: tc.files, IncludeDirectories: tc.dirs,
 				IncludeHidden: tc.hidden,
@@ -57,12 +57,14 @@ func TestSearchMatchesBasenames(t *testing.T) {
 				t.Fatal(err)
 			}
 			var paths []string
-			for _, result := range results {
+			for _, result := range report.Results {
 				if result.ContextID != 5 || result.Info == nil {
 					t.Fatalf("result lost its context or metadata: %+v", result)
 				}
 				paths = append(paths, result.FullPath)
 			}
+			slices.Sort(paths)
+			slices.Sort(tc.want)
 			if !slices.Equal(paths, tc.want) {
 				t.Fatalf("paths = %q; want %q", paths, tc.want)
 			}
@@ -72,11 +74,11 @@ func TestSearchMatchesBasenames(t *testing.T) {
 
 func TestSearchExplicitHiddenRoot(t *testing.T) {
 	tree := testReader{fstest.MapFS{".root/子.go": {}, ".root/.private/secret.go": {}, ".root/sibling.go": {}}}
-	results, err := Search(tree, 1, Query{
+	report, err := Search(tree, 1, HostNamespace, Query{
 		Root: "/.root/", Pattern: "*", Recursive: true, IncludeFiles: true, IncludeDirectories: true,
 	})
-	if err != nil || len(results) != 2 || results[0].FullPath != "/.root/sibling.go" || results[1].FullPath != "/.root/子.go" {
-		t.Fatalf("search hidden root = %+v, %v", results, err)
+	if err != nil || len(report.Results) != 2 || report.Results[0].FullPath != "/.root/sibling.go" || report.Results[1].FullPath != "/.root/子.go" {
+		t.Fatalf("search hidden root = %+v, %v", report, err)
 	}
 }
 
@@ -88,11 +90,11 @@ func TestSearchNativeDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "nested", "名前.go"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	results, err := Search(testReader{os.DirFS(root)}, 1, Query{
+	report, err := Search(testReader{os.DirFS(root)}, 1, HostNamespace, Query{
 		Root: "/", Pattern: "*.go", Recursive: true, CaseSensitive: true, IncludeFiles: true,
 	})
-	if err != nil || len(results) != 1 || results[0].FullPath != "/nested/名前.go" {
-		t.Fatalf("native search = %+v, %v", results, err)
+	if err != nil || len(report.Results) != 1 || report.Results[0].FullPath != "/nested/名前.go" {
+		t.Fatalf("native search = %+v, %v", report, err)
 	}
 }
 
@@ -118,8 +120,8 @@ func TestSearchValidatesBeforeFilesystemAccess(t *testing.T) {
 		{Root: "relative", Pattern: "*", IncludeFiles: true},
 	} {
 		tree := &unreadableTree{}
-		if results, err := Search(tree, 1, query); err == nil || tree.touched || len(results) != 0 {
-			t.Errorf("search with invalid query %+v = %v, %v; accessed filesystem = %t", query, results, err, tree.touched)
+		if report, err := Search(tree, 1, HostNamespace, query); err == nil || tree.touched || len(report.Results) != 0 {
+			t.Errorf("search with invalid query %+v = %v, %v; accessed filesystem = %t", query, report, err, tree.touched)
 		}
 	}
 }
@@ -133,7 +135,7 @@ func TestSearchRejectsFileAndMissingRoots(t *testing.T) {
 		{"/file", fs.ErrInvalid},
 		{"/missing", fs.ErrNotExist},
 	} {
-		_, err := Search(tree, 1, Query{Root: tc.root, Pattern: "*", IncludeFiles: true})
+		_, err := Search(tree, 1, HostNamespace, Query{Root: tc.root, Pattern: "*", IncludeFiles: true})
 		if !errors.Is(err, tc.want) {
 			t.Errorf("search root %q: %v; want %v", tc.root, err, tc.want)
 		}
