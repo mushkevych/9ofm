@@ -41,10 +41,7 @@ func readNamespaceViews(ctx context.Context, selected processIdentity, compare b
 
 func (p *namespacePicker) toggleGroups() {
 	p.grouping = !p.grouping
-	p.groupToggle.SetLabel("Ctrl+G Group")
-	if p.grouping {
-		p.groupToggle.SetLabel("Ctrl+G Ungroup")
-	}
+	p.updateActions()
 	p.refreshGroups()
 }
 

@@ -205,7 +205,7 @@ func TestF4EditorExitAndPermissions(t *testing.T) {
 		t.Fatal("Cancel lost buffered edits")
 	}
 	key(tcell.KeyEscape, "")
-	dialog := checkPage(viewerDialogPage).(*viewerDialog)
+	dialog := checkPage(viewerDialogPage).(*view.Dialog)
 	discard := 0
 	if app.editorFile.SaveUnavailable() == nil {
 		discard = 1
@@ -306,15 +306,13 @@ func TestF4SaveRoutesAndConflicts(t *testing.T) {
 			t.Skipf("save unavailable on test filesystem: %v", app.editorFile.SaveUnavailable())
 		}
 		key(tcell.KeyF2, "", tcell.ModNone)
-		checkPage(viewerDialogPage)
-		key(tcell.KeyEscape, "", tcell.ModNone)
 		checkPage(fileEditorPage)
 		if !editor.Dirty() {
 			t.Fatal("unsupported save lost changes")
 		}
 		checkDisk("原文\r\n")
 		key(tcell.KeyF10, "", tcell.ModNone)
-		dialog := checkPage(viewerDialogPage).(*viewerDialog)
+		dialog := checkPage(viewerDialogPage).(*view.Dialog)
 		if got := dialog.GetForm().GetButtonCount(); got != 2 {
 			t.Fatalf("unsupported save offered %d exit choices", got)
 		}
@@ -350,7 +348,7 @@ func TestF4SaveRoutesAndConflicts(t *testing.T) {
 	checkDisk("ABC原文\r\n")
 	key(tcell.KeyRune, "D", tcell.ModNone)
 	key(tcell.KeyEscape, "", tcell.ModNone)
-	dialog := checkPage(viewerDialogPage).(*viewerDialog)
+	dialog := checkPage(viewerDialogPage).(*view.Dialog)
 	dialog.SetFocus(0)
 	ui.SetFocus(dialog)
 	key(tcell.KeyEnter, "", tcell.ModNone)
@@ -376,7 +374,7 @@ func TestF4SaveRoutesAndConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	key(tcell.KeyEscape, "", tcell.ModNone)
-	dialog = checkPage(viewerDialogPage).(*viewerDialog)
+	dialog = checkPage(viewerDialogPage).(*view.Dialog)
 	dialog.SetFocus(0)
 	ui.SetFocus(dialog)
 	key(tcell.KeyEnter, "", tcell.ModNone)

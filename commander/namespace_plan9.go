@@ -12,13 +12,13 @@ import (
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
+	"github.com/mushkevych/9ofm/commander/view"
 	"github.com/mushkevych/9ofm/internal/exportregistry"
 )
 
 type namespaceExplorer struct {
 	app            *Application
 	header         *tview.Button
-	headerRoot     *tview.Button
 	picker         *namespacePicker
 	active         *namespaceExport
 	local          [2]string
@@ -51,8 +51,6 @@ type namespacePicker struct {
 	cancelScan      context.CancelFunc
 	detail          processIdentity
 	details         *tview.TextView
-	viewToggle      *tview.Button
-	groupToggle     *tview.Button
 	grouping        bool
 	groupScan       bool
 	groups          map[processIdentity]int
@@ -66,7 +64,8 @@ type namespacePicker struct {
 	cancelDiscovery context.CancelFunc
 	service         *tview.InputField
 	registration    *exportregistry.Record
-	actions         []*tview.Button
+	bar             *view.ActionBar
+	page            *namespaceLayout
 	confirming      bool
 	status          *tview.TextView
 	previous        tview.Primitive
@@ -80,7 +79,6 @@ type namespacePicker struct {
 func (app *Application) addNamespaceHeader() {
 	explorer := &namespaceExplorer{app: app, history: make(map[string]namespaceHistoryEntry)}
 	explorer.header = tview.NewButton("")
-	explorer.headerRoot = tview.NewButton("")
 	explorer.updateHeader()
 	open := func() {
 		if explorer.picker == nil {
@@ -109,7 +107,7 @@ func (app *Application) addNamespaceHeader() {
 		if event.Key() == tcell.KeyCtrlN {
 			focus := app.tviewApp.GetFocus()
 			if focus == app.AlphaPanel.GraphicElement() || focus == app.BetaPanel.GraphicElement() ||
-				focus == explorer.header || focus == explorer.headerRoot {
+				focus == explorer.header {
 				open()
 				return true
 			}
@@ -121,14 +119,12 @@ func (app *Application) addNamespaceHeader() {
 func (e *namespaceExplorer) updateHeader() {
 	if e.active == nil {
 		e.header.SetLabel("9ofm | Current namespace: Local  [Ctrl+N]")
-		e.headerRoot.SetLabel("Local root /")
 		return
 	}
 	label := "9P · PID " + e.activePID + " unverified · read-only"
 	if e.readError != nil {
 		label = "9P unavailable · PID " + e.activePID + " unverified"
 	}
-	e.header.SetLabel("9ofm | Ctrl+N Context | " + label + " | " + tview.Escape(e.activeEndpoint))
 	root := "Root /"
 	if e.activeRoot != "" {
 		root = "Claimed root " + e.activeRoot
@@ -137,7 +133,7 @@ func (e *namespaceExplorer) updateHeader() {
 	if e.fallback != "" {
 		root = e.fallback + " · " + root
 	}
-	e.headerRoot.SetLabel(tview.Escape(root))
+	e.header.SetLabel("9ofm | Ctrl+N Context | " + label + " | " + tview.Escape(view.SingleLine(root)))
 }
 
 func (e *namespaceExplorer) rememberPaths() {
@@ -165,10 +161,10 @@ func (p *namespacePicker) moveFocus(back bool) {
 	} else {
 		fields = []tview.Primitive{p.list.List, p.details, p.filter}
 	}
-	for _, button := range p.actions {
-		fields = append(fields, button)
+	fields = append(fields, p.bar)
+	if p.bar.HasFocus() && p.bar.StepFocus(back) {
+		return
 	}
-	fields = append(fields, p.viewToggle, p.groupToggle)
 	for i, field := range fields {
 		if field == p.explorer.app.tviewApp.GetFocus() {
 			step := 1
@@ -182,6 +178,9 @@ func (p *namespacePicker) moveFocus(back bool) {
 }
 
 func (p *namespacePicker) handleKey(key tcell.Key) bool {
+	if p.page.compact() && key != tcell.KeyEscape {
+		return true
+	}
 	switch key {
 	case tcell.KeyTab, tcell.KeyBacktab:
 		p.moveFocus(key == tcell.KeyBacktab)
@@ -197,10 +196,10 @@ func (p *namespacePicker) handleKey(key tcell.Key) bool {
 		}
 	case tcell.KeyCtrlC, tcell.KeyCtrlN:
 		return true
-	case tcell.KeyF2, tcell.KeyF3, tcell.KeyF4, tcell.KeyF5, tcell.KeyF6, tcell.KeyF7, tcell.KeyCtrlL, tcell.KeyCtrlT, tcell.KeyCtrlG, tcell.KeyEscape:
+	case tcell.KeyF7:
 		p.runAction(key)
 	default:
-		return false
+		return p.bar.HandleKey(key)
 	}
 	return true
 }
@@ -228,12 +227,12 @@ func (p *namespacePicker) runAction(key tcell.Key) {
 	case tcell.KeyEscape:
 		if p.confirming {
 			p.dismissAttach()
-			p.status.SetText("Attachment canceled.")
+			p.setStatus("Attachment canceled.", p.explorer.app.theme.StatusLine)
 			return
 		}
 		p.explorer.closePicker()
 	case tcell.KeyF7:
-		p.status.SetText("This action is unavailable in this version.")
+		p.setStatus("This action is unavailable in this version.", p.explorer.app.theme.Warning)
 	}
 }
 
@@ -241,7 +240,7 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 	app := e.app
 	ctx, cancel := context.WithCancel(context.Background())
 	previous := app.tviewApp.GetFocus()
-	if previous == e.header || previous == e.headerRoot {
+	if previous == e.header {
 		previous = app.activeFilePanel.GraphicElement()
 	}
 	picker := &namespacePicker{
@@ -250,6 +249,7 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 	}
 	picker.list.ShowSecondaryText(false)
 	picker.list.SetSelectedAlwaysVisible(false)
+	app.theme.StyleList(picker.list.List)
 	picker.list.SetBorder(true)
 	picker.list.SetTitle("Processes")
 	picker.details.SetBorder(true)
@@ -259,12 +259,14 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 	picker.details.SetText("Loading processes…")
 
 	picker.filter = tview.NewInputField()
+	app.theme.StyleInput(picker.filter)
 	picker.filter.SetLabel("Filter ")
 	picker.filter.SetPlaceholder("PID, name or user")
 	picker.filter.SetChangedFunc(func(query string) { picker.updateProcessList(query) })
 	picker.count = tview.NewTextView()
 
 	picker.service = tview.NewInputField()
+	app.theme.StyleInput(picker.service)
 	picker.service.SetLabel("Read-only export ")
 	picker.service.SetPlaceholder("/srv/name")
 	picker.service.SetChangedFunc(func(string) { picker.registration = nil })
@@ -276,62 +278,34 @@ func (e *namespaceExplorer) newPicker() *namespacePicker {
 		return action, event
 	})
 	picker.status = tview.NewTextView()
+	picker.status.SetBackgroundColor(app.theme.StatusLine.GetBackground())
 	if e.readError != nil {
-		picker.status.SetText(e.readError.Error())
+		picker.setStatus("Connection error: "+e.readError.Error(), app.theme.Error)
 	} else if e.active != nil {
-		picker.status.SetText(e.activeDetail)
+		picker.setStatus(e.activeDetail, app.theme.StatusLine)
 	}
 
 	picker.exports = tview.NewList()
+	app.theme.StyleList(picker.exports)
 	picker.exports.SetBorder(true)
 	picker.exports.SetTitle("Exports · Enter to choose")
 	picker.exports.SetSelectedFunc(func(_ int, item *tview.ListItem) { picker.chooseExport(item) })
 	picker.body = tview.NewFlex()
 	picker.body.AddItem(picker.list, 0, 1, true)
 	picker.body.AddItem(picker.details, 0, 2, false)
-	page := tview.NewFlex()
+	picker.bar = view.NewActionBar(app.theme)
+	picker.updateActions()
+	page := &namespaceLayout{Flex: tview.NewFlex(), theme: app.theme}
+	picker.page = page
 	page.SetDirection(tview.FlexRow)
 	page.SetBorder(true)
-	page.SetTitle("Context Viewer")
+	page.SetTitle("Context Viewer | Read-only exports")
 	page.AddItem(picker.filter, 1, 0, false)
 	page.AddItem(picker.count, 1, 0, false)
 	page.AddItem(picker.body, 0, 1, true)
 	page.AddItem(picker.service, 1, 0, false)
 	page.AddItem(picker.status, 2, 0, false)
-	for _, row := range [][]struct {
-		key   tcell.Key
-		label string
-	}{
-		{{tcell.KeyF3, "F3 View"}, {tcell.KeyF4, "F4 Attach"}},
-		{{tcell.KeyCtrlL, "Ctrl+L Local"}, {tcell.KeyEscape, "Esc Exit"}},
-		{{tcell.KeyF2, "F2 Filter"}, {tcell.KeyF5, "F5 Refresh"}},
-		{{tcell.KeyF6, "F6 Compare"}, {0, "F7 Disabled"}},
-	} {
-		footer := tview.NewFlex()
-		for _, action := range row {
-			if action.key == 0 {
-				label := tview.NewTextView()
-				label.SetText(action.label)
-				label.SetTextAlign(tview.AlignCenter)
-				label.SetMouseCapture(ignoreNamespaceMouse)
-				footer.AddItem(label, 0, 1, false)
-				continue
-			}
-			button := tview.NewButton(action.label)
-			button.SetSelectedFunc(func() { picker.runAction(action.key) })
-			picker.actions = append(picker.actions, button)
-			footer.AddItem(button, 0, 1, false)
-		}
-		page.AddItem(footer, 1, 0, false)
-	}
-	picker.viewToggle = tview.NewButton("Ctrl+T Raw")
-	picker.viewToggle.SetSelectedFunc(func() { picker.runAction(tcell.KeyCtrlT) })
-	picker.groupToggle = tview.NewButton("Ctrl+G Group")
-	picker.groupToggle.SetSelectedFunc(func() { picker.runAction(tcell.KeyCtrlG) })
-	views := tview.NewFlex()
-	views.AddItem(picker.viewToggle, 0, 1, false)
-	views.AddItem(picker.groupToggle, 0, 1, false)
-	page.AddItem(views, 1, 0, false)
+	page.AddItem(picker.bar, 1, 0, false)
 	for _, label := range []*tview.TextView{picker.status, picker.count} {
 		label.SetScrollable(false)
 		label.SetMouseCapture(ignoreNamespaceMouse)
@@ -396,12 +370,12 @@ func (p *namespacePicker) refresh(inspect bool) {
 			p.scanning = false
 			if err != nil {
 				p.refreshGroups()
-				p.status.SetText(fmt.Sprintf("Cannot list processes: %v", err))
+				p.setStatus(fmt.Sprintf("Cannot list processes: %v", err), p.explorer.app.theme.Error)
 				return
 			}
 			p.processes = processes
 			if p.explorer.active != nil && p.explorer.readError == nil {
-				p.status.SetText(p.explorer.activeDetail)
+				p.setStatus(p.explorer.activeDetail, p.explorer.app.theme.StatusLine)
 			}
 			p.refreshGroups()
 			if inspect {
@@ -481,7 +455,7 @@ func (p *namespacePicker) updateProcessList(query string) {
 	p.dismissAttach()
 	p.selected = nil
 	if p.detail.pid != "" {
-		p.status.SetText("")
+		p.setStatus("", p.explorer.app.theme.StatusLine)
 	}
 	p.detail = processIdentity{}
 	p.resetDetailViews()
@@ -509,7 +483,7 @@ func (p *namespacePicker) inspectSelected(preserveScroll, compare bool) {
 	process, ok := p.currentProcess()
 	if !ok || p.scanning {
 		if compare && !p.scanning {
-			p.status.SetText("Select a process to compare.")
+			p.setStatus("Select a process to compare.", p.explorer.app.theme.StatusLine)
 		}
 		return
 	}
@@ -521,7 +495,7 @@ func (p *namespacePicker) inspectSelected(preserveScroll, compare bool) {
 	p.detail = process.processIdentity
 	ctx, cancel := context.WithCancel(p.ctx)
 	p.cancelRead = cancel
-	p.status.SetText("Reading namespace for PID " + process.pid + "…")
+	p.setStatus("Reading namespace for PID "+process.pid+"…", p.explorer.app.theme.StatusLine)
 	if !preserveScroll {
 		p.resetDetailViews()
 		p.details.SetTitle("Namespace of PID " + process.pid)
@@ -534,7 +508,7 @@ func (p *namespacePicker) inspectSelected(preserveScroll, compare bool) {
 		p.update(ctx, func() {
 			if err != nil {
 				p.resetDetailViews()
-				p.status.SetText("")
+				p.setStatus("", p.explorer.app.theme.StatusLine)
 				p.details.SetTitle("Namespace of PID " + process.pid)
 				p.details.SetText(fmt.Sprintf("Cannot read namespace for PID %s: %v", process.pid, err))
 				p.details.ScrollToBeginning()
@@ -546,11 +520,11 @@ func (p *namespacePicker) inspectSelected(preserveScroll, compare bool) {
 			p.detailText = views
 			p.showDetailView()
 			if compare {
-				p.status.SetText("")
+				p.setStatus("", p.explorer.app.theme.StatusLine)
 				return
 			}
 			p.selected = &process.processIdentity
-			p.status.SetText("F4 to attach an operator-associated export for PID " + process.pid + ".")
+			p.setStatus("F4 to attach an operator-associated export for PID "+process.pid+".", p.explorer.app.theme.StatusLine)
 		})
 	}()
 }
@@ -560,7 +534,7 @@ func (p *namespacePicker) resetDetailViews() {
 	p.detailView = namespaceTopologyView
 	p.detailText = [namespaceViewCount]string{}
 	p.detailScroll = [namespaceViewCount][2]int{}
-	p.viewToggle.SetLabel("Ctrl+T Raw")
+	p.updateActions()
 }
 
 func (p *namespacePicker) saveDetailScroll() {
@@ -570,7 +544,7 @@ func (p *namespacePicker) saveDetailScroll() {
 
 func (p *namespacePicker) toggleDetailView() {
 	if p.detailText[namespaceTopologyView] == "" {
-		p.status.SetText("Use F3 or F6 to read a namespace first.")
+		p.setStatus("Use F3 or F6 to read a namespace first.", p.explorer.app.theme.StatusLine)
 		return
 	}
 	p.saveDetailScroll()
@@ -579,18 +553,18 @@ func (p *namespacePicker) toggleDetailView() {
 }
 
 func (p *namespacePicker) showDetailView() {
-	title, toggle := "Topology", "Ctrl+T Raw"
+	title := "Topology"
 	if p.detailView == namespaceRawView {
-		title, toggle = "Raw namespace", "Ctrl+T View"
+		title = "Raw namespace"
 	}
 	if p.comparing {
-		title, toggle = "Compare", "Ctrl+T Raw"
+		title = "Compare"
 		if p.detailView == namespaceRawView {
-			title, toggle = "Raw comparison", "Ctrl+T Diff"
+			title = "Raw comparison"
 		}
 	}
 	p.details.SetTitle(title + " · PID " + p.detail.pid)
-	p.viewToggle.SetLabel(toggle)
+	p.updateActions()
 	p.details.SetText(p.detailText[p.detailView])
 	offset := p.detailScroll[p.detailView]
 	p.details.ScrollTo(offset[0], offset[1])
@@ -610,7 +584,7 @@ func (p *namespacePicker) dismissAttach() {
 		p.body.RemoveItem(p.exports)
 		p.body.AddItem(p.details, 0, 2, false)
 		p.service.SetVisible(false)
-		p.actions[1].SetLabel("F4 Attach")
+		p.updateActions()
 		p.explorer.app.tviewApp.SetFocus(p.list.List)
 	}
 }
@@ -618,22 +592,22 @@ func (p *namespacePicker) dismissAttach() {
 func (p *namespacePicker) attachAction() {
 	process, ok := p.currentProcess()
 	if p.scanning || !ok || p.selected == nil || *p.selected != process.processIdentity {
-		p.status.SetText("Inspect a process before attaching its export.")
+		p.setStatus("Inspect a process before attaching its export.", p.explorer.app.theme.Warning)
 		return
 	}
 	if !p.confirming {
 		p.confirming = true
 		p.service.SetText("")
 		p.service.SetVisible(true)
-		p.actions[1].SetLabel("F4 Confirm")
+		p.updateActions()
 		p.discoverExports()
-		p.status.SetText("PID " + p.selected.pid + " association unverified. F4 confirms.")
+		p.setStatus("PID "+p.selected.pid+" association unverified. F4 confirms.", p.explorer.app.theme.Warning)
 		p.explorer.app.tviewApp.SetFocus(p.service)
 		return
 	}
 	service := strings.TrimSpace(p.service.GetText())
 	if !exportregistry.ServicePath(service) {
-		p.status.SetText("Enter a read-only service path of the form /srv/name.")
+		p.setStatus("Enter a read-only service path of the form /srv/name.", p.explorer.app.theme.Warning)
 		return
 	}
 	registration := p.registration
@@ -645,7 +619,7 @@ func (p *namespacePicker) attachAction() {
 	e := p.explorer
 	e.rememberPaths()
 	history := e.history[service]
-	p.status.SetText("Opening " + service + "…")
+	p.setStatus("Opening "+service+"…", p.explorer.app.theme.StatusLine)
 	go p.openExport(ctx, identity, service, registration, history)
 }
 
@@ -691,12 +665,12 @@ func (p *namespacePicker) chooseExport(item *tview.ListItem) {
 		return
 	}
 	if p.selected == nil || strconv.Itoa(record.TargetPID) != p.selected.pid {
-		p.status.SetText(fmt.Sprintf("Registration claims PID %d. Select that PID or enter the endpoint manually.", record.TargetPID))
+		p.setStatus(fmt.Sprintf("Registration claims PID %d. Select that PID or enter the endpoint manually.", record.TargetPID), p.explorer.app.theme.StatusLine)
 		return
 	}
 	p.service.SetText(record.Endpoint)
 	p.registration = &record
-	p.status.SetText("Registered publisher will be checked. Target PID claim unverified.")
+	p.setStatus("Registered publisher will be checked. Target PID claim unverified.", p.explorer.app.theme.StatusLine)
 	p.explorer.app.tviewApp.SetFocus(p.service)
 }
 
@@ -803,7 +777,7 @@ func (p *namespacePicker) returnLocal() {
 	e := p.explorer
 	p.stopLoad()
 	if e.active == nil {
-		p.status.SetText("The local namespace is already active.")
+		p.setStatus("The local namespace is already active.", p.explorer.app.theme.StatusLine)
 		return
 	}
 	if p.scanning {
@@ -814,7 +788,7 @@ func (p *namespacePicker) returnLocal() {
 	ctx, cancel := context.WithCancel(p.ctx)
 	p.cancelLoad = cancel
 	paths := e.local
-	p.status.SetText("Returning to the local namespace…")
+	p.setStatus("Returning to the local namespace…", p.explorer.app.theme.StatusLine)
 	go func() {
 		local := model.NewLocalFilesystemSession()
 		views, err := loadPaneViews(local, paths[0], paths[1])
@@ -835,7 +809,7 @@ func (p *namespacePicker) returnLocal() {
 }
 
 func (p *namespacePicker) showError(ctx context.Context, err error) {
-	p.update(ctx, func() { p.status.SetText(err.Error()) })
+	p.update(ctx, func() { p.setStatus("Error: "+err.Error(), p.explorer.app.theme.Error) })
 }
 
 func (p *namespacePicker) update(ctx context.Context, apply func()) {
@@ -849,5 +823,79 @@ func (p *namespacePicker) update(ctx context.Context, apply func()) {
 				apply()
 			}
 		})
+	}
+}
+
+func (p *namespacePicker) setStatus(text string, style tcell.Style) {
+	p.status.SetTextColor(style.GetForeground())
+	p.status.SetText(text)
+}
+
+func (p *namespacePicker) updateActions() {
+	if p.bar == nil {
+		return
+	}
+	attach, attachShort, exit, toggle, group := "F4 Attach", "F4 Atch", "Esc Exit", "Ctrl+T Raw", "Ctrl+G Group"
+	if p.confirming {
+		attach, attachShort, exit = "F4 Confirm", "F4 Conf", "Esc Cancel"
+	}
+	if p.detailView == namespaceRawView {
+		toggle = "Ctrl+T View"
+		if p.comparing {
+			toggle = "Ctrl+T Diff"
+		}
+	}
+	if p.grouping {
+		group = "Ctrl+G Ungroup"
+	}
+	var actions []view.Action
+	for _, action := range []view.Action{
+		{Key: tcell.KeyF2, Label: "F2 Filter", ShortLabel: "F2 Filt"},
+		{Key: tcell.KeyF3, Label: "F3 View"},
+		{Key: tcell.KeyF4, Label: attach, ShortLabel: attachShort},
+		{Key: tcell.KeyF5, Label: "F5 Refresh", ShortLabel: "F5 Ref"},
+		{Key: tcell.KeyF6, Label: "F6 Compare", ShortLabel: "F6 Comp"},
+		{Key: tcell.KeyCtrlL, Label: "Ctrl+L Local", ShortLabel: "^L Local"},
+		{Key: tcell.KeyCtrlT, Label: toggle, ShortLabel: "^T " + strings.TrimPrefix(toggle, "Ctrl+T ")},
+		{Key: tcell.KeyCtrlG, Label: group, ShortLabel: "^G " + strings.TrimPrefix(group, "Ctrl+G ")},
+		{Key: tcell.KeyEscape, Label: exit},
+	} {
+		action.Run = func() { p.runAction(action.Key) }
+		actions = append(actions, action)
+	}
+	p.bar.SetActions(actions...)
+}
+
+type namespaceLayout struct {
+	*tview.Flex
+	theme view.Theme
+}
+
+func (layout *namespaceLayout) compact() bool {
+	_, _, width, height := layout.GetRect()
+	return width < 8 || height < 10
+}
+
+func (layout *namespaceLayout) Draw(screen tcell.Screen) {
+	if !layout.compact() {
+		layout.Flex.Draw(screen)
+		return
+	}
+	x, y, width, height := layout.GetRect()
+	screen.HideCursor()
+	if height > 0 {
+		view.DrawLine(screen, x, y, width, view.SizeWarning, layout.theme.Warning)
+	}
+	if height > 1 {
+		view.DrawLine(screen, x, y+height-1, width, "Esc Back", layout.theme.Footer)
+	}
+}
+
+func (layout *namespaceLayout) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, func(tview.Primitive)) (bool, tview.Primitive) {
+	return func(action tview.MouseAction, event *tcell.EventMouse, focus func(tview.Primitive)) (bool, tview.Primitive) {
+		if layout.compact() {
+			return true, nil
+		}
+		return layout.Flex.MouseHandler()(action, event, focus)
 	}
 }

@@ -26,9 +26,10 @@ type actionSlot struct {
 // ActionBar uses one row. The last action is retained when space is limited.
 type ActionBar struct {
 	*tview.Box
-	Theme   Theme
-	actions []Action
-	slots   []actionSlot
+	Theme      Theme
+	actions    []Action
+	slots      []actionSlot
+	focusedKey tcell.Key
 }
 
 func NewActionBar(theme Theme, actions ...Action) *ActionBar {
@@ -123,6 +124,11 @@ func (b *ActionBar) Draw(screen tcell.Screen) {
 		style := b.Theme.Footer
 		if !slot.action.enabled() {
 			style = b.Theme.DisabledAction
+		} else if b.HasFocus() && slot.action.Key == b.focusedKey {
+			style = b.Theme.FocusedAction
+			if slot.width > displaywidth.String(slot.label)+1 {
+				screen.Put(slot.x, y, ">", style)
+			}
 		}
 		start := slot.x + (slot.width-displaywidth.String(slot.label))/2
 		screen.PutStrStyled(start, y, slot.label, style)
@@ -155,4 +161,43 @@ func (b *ActionBar) ActionRect(key tcell.Key) (x, y, width, height int) {
 		}
 	}
 	return 0, 0, 0, 0
+}
+
+// StepFocus moves within the visible enabled actions. A false return lets the
+// enclosing layout continue its focus traversal.
+func (b *ActionBar) StepFocus(back bool) bool {
+	index, step := -1, 1
+	if back {
+		index, step = len(b.slots), -1
+	}
+	for i, slot := range b.slots {
+		if slot.action.Key == b.focusedKey {
+			index = i
+			break
+		}
+	}
+	for i := index + step; i >= 0 && i < len(b.slots); i += step {
+		if b.slots[i].action.enabled() {
+			b.focusedKey = b.slots[i].action.Key
+			return true
+		}
+	}
+	return false
+}
+
+func (b *ActionBar) Focus(delegate func(tview.Primitive)) {
+	b.Box.Focus(delegate)
+	if _, _, width, _ := b.ActionRect(b.focusedKey); width == 0 {
+		b.StepFocus(false)
+	}
+}
+
+func (b *ActionBar) InputHandler() func(*tcell.EventKey, func(tview.Primitive)) {
+	return b.WrapInputHandler(func(event *tcell.EventKey, _ func(tview.Primitive)) {
+		if event.Pressed() && tview.HitShortcut(event, tview.Keys.Select, tview.Keys.Select2) {
+			if _, _, width, _ := b.ActionRect(b.focusedKey); width > 0 {
+				b.HandleKey(b.focusedKey)
+			}
+		}
+	})
 }

@@ -22,7 +22,7 @@ type EditorPage struct {
 	replace         func(string, func(string, string))
 	gotoLine        func(int, func(string))
 	save, exit      func()
-	saveUnavailable bool
+	saveUnavailable error
 	bar             *ActionBar
 }
 
@@ -50,7 +50,7 @@ func NewFileEditor(path, text string, search func(string, func(string)), replace
 
 func (p *EditorPage) SetSaveAction(save func(), unavailable error) {
 	p.save = save
-	p.saveUnavailable = unavailable != nil
+	p.saveUnavailable = unavailable
 	p.updateActions()
 }
 
@@ -62,7 +62,7 @@ func (p *EditorPage) SetGoToAction(prompt func(int, func(string))) {
 func (p *EditorPage) updateActions() {
 	var actions []Action
 	if p.save != nil {
-		actions = append(actions, Action{Key: tcell.KeyF2, Label: "F2 Save", ShortLabel: "F2 Save", Run: p.save, Enabled: func() bool { return !p.saveUnavailable }})
+		actions = append(actions, Action{Key: tcell.KeyF2, Label: "F2 Save", ShortLabel: "F2 Save", Run: p.save, Enabled: func() bool { return p.saveUnavailable == nil }})
 	}
 	if p.search != nil {
 		actions = append(actions, Action{Key: tcell.KeyF3, Label: "F3 Search", ShortLabel: "F3 Find", Run: p.openSearch})
@@ -157,6 +157,9 @@ func newEditorPage(mode, path, text string, exit func()) *EditorPage {
 			key = tcell.KeyF3
 		case tcell.KeyCtrlG:
 			key = tcell.KeyF5
+		}
+		if key == tcell.KeyF2 && page.saveUnavailable != nil {
+			page.setStatus("Save unavailable: "+page.saveUnavailable.Error(), warning)
 		}
 		if page.bar.HandleKey(key) || key == tcell.KeyF2 {
 			return nil
@@ -261,8 +264,8 @@ func (p *EditorPage) drawStatus(screen tcell.Screen, x, y, width int) {
 	info, tone := p.status, p.statusTone
 	if info == "" {
 		switch {
-		case p.saveUnavailable:
-			info, tone = "Save unavailable", warning
+		case p.saveUnavailable != nil:
+			info, tone = "Save unavailable: "+p.saveUnavailable.Error(), warning
 		case p.viewport.edit == nil:
 			info = "Read-only"
 		}

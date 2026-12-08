@@ -84,3 +84,22 @@ func ThemeFor(app *tview.Application) Theme {
 	}
 	return Graphite(16)
 }
+
+func (t Theme) StyleInput(field *tview.InputField) {
+	field.SetLabelColor(t.Metadata.GetForeground())
+	field.SetLabelColorFocused(t.ColumnHeader.GetForeground())
+	field.SetFieldBackgroundColor(t.StatusLine.GetBackground())
+	field.SetFieldBackgroundColorFocused(t.FocusedAction.GetBackground())
+	field.SetFieldTextColor(t.Content.GetForeground())
+	field.SetFieldTextColorFocused(t.FocusedAction.GetForeground())
+}
+
+func (t Theme) StyleList(list *tview.List) {
+	list.SetMainTextColor(t.Content.GetForeground())
+	list.SetSecondaryTextColor(t.Metadata.GetForeground())
+	list.SetSelectedTextColor(t.ActiveSelection.GetForeground())
+	list.SetSelectedBackgroundColor(t.ActiveSelection.GetBackground())
+	list.SetSelectedTextAttributes(t.ActiveSelection.GetAttributes())
+	list.SetHighlightFullLine(true)
+	list.SetIndicators("> ", "", "  ", "")
+}

@@ -23,6 +23,7 @@ type FxxController struct {
 	name              string
 	graphicElement    GraphicElement
 	bar               *view.ActionBar
+	theme             view.Theme
 	modalPage         string
 	restoreFocus      tview.Primitive
 	operationWorkers  bool
@@ -37,7 +38,7 @@ type FxxController struct {
 }
 
 func NewFxxController(app *tview.Application, pages *tview.Pages) *FxxController {
-	c := &FxxController{tviewApp: app, pages: pages, name: "bottom_row"}
+	c := &FxxController{tviewApp: app, pages: pages, name: "bottom_row", theme: view.ThemeFor(app)}
 	var actions []view.Action
 	for _, action := range []struct {
 		key          tcell.Key
@@ -63,7 +64,7 @@ func NewFxxController(app *tview.Application, pages *tview.Pages) *FxxController
 			},
 		})
 	}
-	c.bar = view.NewActionBar(view.ThemeFor(app), actions...)
+	c.bar = view.NewActionBar(c.theme, actions...)
 	c.graphicElement = c.bar
 	return c
 }
@@ -211,9 +212,12 @@ func (op fileOperation) validateLocalSource() error {
 	return nil
 }
 
-func (c *FxxController) confirmFileOperation(formID string, modal *tview.Modal, op fileOperation, apply func() error, replace ...func() error) {
+func (c *FxxController) confirmFileOperation(formID string, modal *view.Dialog, op fileOperation, apply func() error, replace ...func() error) {
 	focus := op.source.GraphicElement()
 	modal.AddButtons([]string{"OK", "Cancel"})
+	if formID == "formReplace" || formID == "formRmdir" {
+		modal.SetFocus(modal.GetForm().GetFormItemCount() + 1)
+	}
 	if len(replace) > 0 {
 		modal.AddButtons([]string{"Replace…"})
 	}
@@ -272,10 +276,8 @@ func (c *FxxController) F2() error {
 	}
 	label := "Rename :"
 	name := filepath.Base(op.path)
-	modal := tview.NewModal()
-	modal.SetBorder(true)
-	modal.SetTitle("Rename: " + name)
-	modal.SetTitleAlign(tview.AlignCenter)
+	modal := view.NewDialog(c.theme, c.theme.Content)
+	modal.SetTitle("Rename: " + tview.Escape(view.SingleLine(name)))
 	modal.GetForm().AddInputField(label, name, 20, nil, nil)
 	destination := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField)
 	c.confirmFileOperation("formRename", modal, op, func() error {
@@ -308,10 +310,8 @@ func (c *FxxController) sendFileOperation(formID, action string, apply func(cont
 	name := filepath.Base(op.path)
 	directory := op.target.GetPwd()
 	label := action + " to"
-	modal := tview.NewModal()
-	modal.SetBorder(true)
-	modal.SetTitle(action + ": " + name)
-	modal.SetTitleAlign(tview.AlignCenter)
+	modal := view.NewDialog(c.theme, c.theme.Content)
+	modal.SetTitle(action + ": " + tview.Escape(view.SingleLine(name)))
 	modal.GetForm().AddInputField(label, filepath.Join(directory, name), 20, nil, nil)
 	destination := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField)
 	run := func() error {
@@ -346,7 +346,7 @@ func (c *FxxController) confirmReplace(op fileOperation, target string) error {
 	if !op.info.Mode().IsRegular() || !info.Mode().IsRegular() || os.SameFile(op.info, info) {
 		return fmt.Errorf("replacement requires two distinct regular files")
 	}
-	modal := tview.NewModal()
+	modal := view.NewDialog(c.theme, c.theme.Error)
 	modal.SetTitle("Confirm Replace")
 	modal.SetText(tview.Escape(fmt.Sprintf(
 		"Move %q to %q and replace the existing file? Replacement uses a backup and is not atomic.", op.path, target)))
@@ -373,10 +373,8 @@ func (c *FxxController) F7() error {
 		return err
 	}
 	label := "New directory name:"
-	modal := tview.NewModal()
-	modal.SetBorder(true)
+	modal := view.NewDialog(c.theme, c.theme.Content)
 	modal.SetTitle("Create Folder")
-	modal.SetTitleAlign(tview.AlignCenter)
 	modal.GetForm().AddInputField(label, "", 20, nil, nil)
 	c.confirmFileOperation("formMkdir", modal, op, func() error {
 		if err := op.validateLocalSource(); err != nil {
@@ -397,11 +395,9 @@ func (c *FxxController) F8() error {
 	if err != nil {
 		return err
 	}
-	label := "Delete Folder"
-	modal := tview.NewModal()
-	modal.SetBorder(true)
-	modal.SetTitle(label)
-	modal.SetTitleAlign(tview.AlignCenter)
+	label := "Remove path"
+	modal := view.NewDialog(c.theme, c.theme.Error)
+	modal.SetTitle("Confirm Remove")
 	modal.GetForm().AddInputField(label, op.path, 20, ignoreInput, nil)
 	c.confirmFileOperation("formRmdir", modal, op, func() error {
 		if err := op.validateLocalSource(); err != nil {
@@ -416,9 +412,10 @@ func (c *FxxController) F8() error {
 }
 
 func (c *FxxController) F10() error {
-	modal := tview.NewModal()
+	modal := view.NewDialog(c.theme, c.theme.Content)
 	modal.SetText("Do you want to quit the application?")
 	modal.AddButtons([]string{"Quit", "Cancel"})
+	modal.SetFocus(1)
 	modal.SetDoneFunc(func(_ int, label string) {
 		c.closeModal()
 		if label == "Quit" {
@@ -437,8 +434,8 @@ func (c *FxxController) paneFocus() tview.Primitive {
 }
 
 func (c *FxxController) showError(err error, focus tview.Primitive) {
-	modal := tview.NewModal()
-	modal.SetTitle("File operation")
+	modal := view.NewDialog(c.theme, c.theme.Error)
+	modal.SetTitle("File operation error")
 	modal.SetText(tview.Escape(err.Error()))
 	modal.AddButtons([]string{"OK"})
 	modal.SetDoneFunc(func(int, string) { c.closeModal() })
@@ -452,7 +449,7 @@ func (c *FxxController) closeModal() {
 	c.tviewApp.SetFocus(focus)
 }
 
-func (c *FxxController) showModalForm(formID string, form *tview.Modal, focus tview.Primitive) {
+func (c *FxxController) showModalForm(formID string, form *view.Dialog, focus tview.Primitive) {
 	c.modalPage, c.restoreFocus = formID, focus
 	c.pages.AddPage(formID, form, true, true)
 	c.tviewApp.SetFocus(form)

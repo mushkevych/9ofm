@@ -169,7 +169,7 @@ func testNamespaceAttachmentFileCommands(t *testing.T, identity processIdentity,
 	mounts := t.TempDir()
 	t.Setenv("TMPDIR", mounts)
 	explorer := &namespaceExplorer{
-		app: app, header: tview.NewButton(""), headerRoot: tview.NewButton(""),
+		app: app, header: tview.NewButton(""),
 	}
 	pickerCtx, closePicker := context.WithCancel(context.Background())
 	defer closePicker()

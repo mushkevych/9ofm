@@ -44,7 +44,7 @@ func operationPanes(t *testing.T, rightEntry string) (*Application, string, stri
 func operationModal(t *testing.T, app *Application) *tview.Form {
 	t.Helper()
 	_, front := app.pages.GetFrontPage()
-	modal, ok := front.(*tview.Modal)
+	modal, ok := front.(*view.Dialog)
 	if !ok {
 		t.Fatal("expected a confirmation dialog")
 	}
@@ -591,5 +591,46 @@ func TestReplaceRequiresSeparateConfirmation(t *testing.T) {
 	assertOperationFile(t, target, "incoming")
 	if _, err := os.Lstat(source); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("source after Replace: %v", err)
+	}
+}
+
+func TestRemoveConfirmationResizesSafely(t *testing.T) {
+	app, left, _ := operationFixture(t)
+	screen := operationScreen(t, app)
+	app.AlphaPanel.GraphicElement().(*tview.Table).Select(2, 0)
+	fileOperationKey(app, tcell.KeyF8)
+	form := operationModal(t, app)
+	if !form.GetButton(1).HasFocus() {
+		t.Fatal("remove confirmation did not focus Cancel")
+	}
+	app.pages.Draw(screen)
+	_, dialog := app.pages.GetFrontPage()
+	x, y, w, h := dialog.GetRect()
+	if x < 0 || y < 0 || x+w > 99 || y+h > 24 {
+		t.Fatalf("dialog outside screen: %d,%d %dx%d", x, y, w, h)
+	}
+
+	capture := app.tviewApp.GetMouseCapture()
+	bx, by, _, _ := form.GetButton(0).GetRect()
+	event := tcell.NewEventMouse(bx, by, tcell.Button1, tcell.ModNone)
+	capture(event, tview.MouseLeftDown)
+	app.pages.SetRect(0, 0, 12, 4)
+	app.tviewApp.GetAfterResizeFunc()(12, 4)
+	app.pages.Draw(screen)
+	if click, _ := capture(event, tview.MouseLeftClick); click != nil {
+		t.Fatal("resize allowed a click begun in the previous layout")
+	}
+	fileOperationKey(app, tcell.KeyEnter)
+	if page, _ := app.pages.GetFrontPage(); page != "formRmdir" {
+		t.Fatalf("Enter activated a hidden command: %s", page)
+	}
+	app.pages.SetRect(0, 0, 99, 24)
+	app.pages.Draw(screen)
+	if !form.GetButton(1).HasFocus() {
+		t.Fatal("resize changed the focused button")
+	}
+	fileOperationKey(app, tcell.KeyEscape)
+	if _, err := os.Stat(filepath.Join(left, "left-entry")); err != nil {
+		t.Fatalf("file changed while resizing the confirmation: %v", err)
 	}
 }

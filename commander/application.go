@@ -173,6 +173,19 @@ func (app *Application) buildLayout() error {
 	app.pages.AddPage(mainPage, app.flexLayout, true, true)
 	app.tviewApp.SetRoot(app.pages, true)
 	app.tviewApp.EnableMouse(true)
+	var resizedSincePress bool
+	app.tviewApp.SetAfterResizeFunc(func(int, int) { resizedSincePress = true })
+	app.tviewApp.SetMouseCapture(func(event *tcell.EventMouse, action tview.MouseAction) (*tcell.EventMouse, tview.MouseAction) {
+		switch action {
+		case tview.MouseLeftDown:
+			resizedSincePress = false
+		case tview.MouseLeftClick, tview.MouseLeftDoubleClick:
+			if resizedSincePress {
+				return nil, action
+			}
+		}
+		return event, action
+	})
 
 	app.tviewApp.SetAfterFocusFunc(func(focus tview.Primitive) {
 		switch focus {
@@ -208,8 +221,11 @@ func (app *Application) Render() error {
 
 func (app *Application) registerGlobalKeymaps() error {
 	app.tviewApp.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		name, _ := app.pages.GetFrontPage()
+		name, front := app.pages.GetFrontPage()
 		if !event.Pressed() {
+			return nil
+		}
+		if dialog, ok := front.(*view.Dialog); ok && dialog.BlocksInput(event.Key()) {
 			return nil
 		}
 		if app.BottomRow.BlocksContextChanges() {
