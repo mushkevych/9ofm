@@ -1,7 +1,7 @@
 package controller
 
 import (
-	tview "gitlab.com/tslocum/cview"
+	tview "codeberg.org/tslocum/cview"
 
 	log "github.com/sirupsen/logrus"
 )

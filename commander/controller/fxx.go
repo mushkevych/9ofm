@@ -1,430 +1,469 @@
 package controller
 
 import (
-	"github.com/gdamore/tcell/v2"
-	"github.com/mushkevych/9ofm/commander/model"
-	"github.com/mushkevych/9ofm/commander/system"
-	"github.com/mushkevych/9ofm/commander/view"
-	log "github.com/sirupsen/logrus"
-	tview "gitlab.com/tslocum/cview"
-	"io/ioutil"
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
+	"sync/atomic"
+
+	tview "codeberg.org/tslocum/cview"
+	"github.com/gdamore/tcell/v3"
+	"github.com/mushkevych/9ofm/fileops"
+	log "github.com/sirupsen/logrus"
 )
 
-// FxxController defines the bottom UI row with F1-F12 functional keys, and related properties and functions
+// FxxController dispatches footer actions and manages their dialogs.
 type FxxController struct {
-	tviewApp       *tview.Application
-	pages          *tview.Pages
-	name           string
-	graphicElement GraphicElement
+	tviewApp          *tview.Application
+	pages             *tview.Pages
+	name              string
+	graphicElement    GraphicElement
+	actions           map[tcell.Key]func() error
+	modalPage         string
+	restoreFocus      tview.Primitive
+	operationWorkers  bool
+	operationWork     atomic.Pointer[operationWork]
+	operationUpdateMu sync.Mutex
+	operationShutdown atomic.Bool
 
 	sourceFilePanel *FilePanelController
 	targetFilePanel *FilePanelController
+	openViewer      func()
+	openEditor      func()
 }
 
-// NewFxxController creates a new controller object attached the the global [tview] screen object.
-func NewFxxController(tviewApp *tview.Application, pages *tview.Pages) (controller *FxxController) {
-	controller = new(FxxController)
-
-	// populate main fields
-	controller.tviewApp = tviewApp
-	controller.pages = pages
-	controller.name = "bottom_row"
-
-	// create tview graphicElement
-	buttonHeight := 3 // number of rows
-	buttonWidth := 10 // number of chars
-
-	buttonFactory := func(label string, handler func()) *tview.Button {
-		button := tview.NewButton(label)
-		button.SetSelectedFunc(handler)
-		button.SetBorder(false)
-		button.SetRect(0, 0, buttonWidth, buttonHeight)
-		return button
-	}
-
-	buttonF2 := buttonFactory("F2: RENAME", nil)
-	buttonF3 := buttonFactory("F3: VIEW", nil)
-	buttonF4 := buttonFactory("F4: EDIT", nil)
-	buttonF5 := buttonFactory("F5: COPY", func() { _ = controller.F5 })
-	buttonF6 := buttonFactory("F6: MOVE", func() { _ = controller.F6 })
-	buttonF7 := buttonFactory("F7: MKDIR", func() { _ = controller.F7 })
-	buttonF8 := buttonFactory("F8: RM", func() { _ = controller.F8 })
-	buttonF9 := buttonFactory("F9: TERM", nil)
-	buttonF10 := buttonFactory("F10: EXIT", func() { _ = controller.F10 })
-
+func NewFxxController(app *tview.Application, pages *tview.Pages) *FxxController {
+	c := &FxxController{tviewApp: app, pages: pages, name: "bottom_row"}
 	flex := tview.NewFlex()
-	flex.SetDirection(tview.FlexColumn)
-	flex.AddItem(buttonF2, 0, 1, false)
-	flex.AddItem(buttonF3, 0, 1, false)
-	flex.AddItem(buttonF4, 0, 1, false)
-	flex.AddItem(buttonF5, 0, 1, false)
-	flex.AddItem(buttonF6, 0, 1, false)
-	flex.AddItem(buttonF7, 0, 1, false)
-	flex.AddItem(buttonF8, 0, 1, false)
-	flex.AddItem(buttonF9, 0, 1, false)
-	flex.AddItem(buttonF10, 0, 1, false)
-	controller.graphicElement = flex
-
-	controller.graphicElement.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		var err error
-		switch event.Key() {
-		case tcell.KeyF2:
-			err = controller.F2()
-		case tcell.KeyF5:
-			err = controller.F5()
-		case tcell.KeyF6:
-			err = controller.F6()
-		case tcell.KeyF7:
-			err = controller.F7()
-		case tcell.KeyF8:
-			err = controller.F8()
-		case tcell.KeyF10:
-			err = controller.F10()
+	c.actions = make(map[tcell.Key]func() error)
+	for _, action := range []struct {
+		key   tcell.Key
+		label string
+		run   func() error
+	}{
+		{tcell.KeyF2, "F2: RENAME", c.F2},
+		{tcell.KeyF3, "F3: VIEW", c.viewFile},
+		{tcell.KeyF4, "F4: EDIT", c.editFile},
+		{tcell.KeyF5, "F5: COPY", c.F5},
+		{tcell.KeyF6, "F6: MOVE", c.F6},
+		{tcell.KeyF7, "F7: MKDIR", c.F7},
+		{tcell.KeyF8, "F8: RM", c.F8},
+		{tcell.KeyF9, "F9: OFF", nil},
+		{tcell.KeyF10, "F10: EXIT", c.F10},
+	} {
+		if action.run == nil {
+			label := tview.NewTextView()
+			label.SetText(action.label)
+			label.SetTextAlign(tview.AlignCenter)
+			label.SetTextColor(tcell.ColorGray)
+			flex.AddItem(label, 0, 1, false)
+			continue
 		}
+		c.actions[action.key] = action.run
+		button := tview.NewButton(action.label)
+		button.SetSelectedFunc(func() { c.HandleKey(action.key) })
+		flex.AddItem(button, 0, 1, false)
+	}
+	c.graphicElement = flex
+	return c
+}
 
-		if err != nil {
-			log.WithError(err)
+func (c *FxxController) viewFile() error {
+	if c.openViewer != nil {
+		c.openViewer()
+	}
+	return nil
+}
+
+func (c *FxxController) editFile() error {
+	if c.openEditor != nil {
+		c.openEditor()
+	}
+	return nil
+}
+
+// HandleKey routes footer shortcuts and guards an open file-operation dialog.
+func (c *FxxController) HandleKey(key tcell.Key) bool {
+	if c.operationShutdown.Load() {
+		return true
+	}
+	if c.OperationActive() {
+		switch key {
+		case tcell.KeyEscape, tcell.KeyCtrlC:
+			c.cancelOperation()
+			return true
+		default:
+			return key >= tcell.KeyF1 && key <= tcell.KeyF12
 		}
-		return event
-	})
+	}
+	if c.modalPage != "" {
+		switch key {
+		case tcell.KeyEscape:
+			c.closeModal()
+			return true
+		case tcell.KeyCtrlC:
+			return true
+		default:
+			return key >= tcell.KeyF1 && key <= tcell.KeyF12
+		}
+	}
+	run := c.actions[key]
+	if run == nil {
+		return false
+	}
+	if err := run(); err != nil {
+		c.showError(err, c.paneFocus())
+	}
+	return true
+}
 
-	return controller
+func (c *FxxController) SetFileActions(view, edit func()) {
+	c.openViewer = view
+	c.openEditor = edit
 }
 
 func (c *FxxController) Name() string {
 	return c.name
 }
 
-// SetFilePanels sets active and inactive File Panels
+// SetFilePanels sets the source and destination panes for file commands.
 func (c *FxxController) SetFilePanels(activeFilePanel, targetFilePanel *FilePanelController) {
 	c.sourceFilePanel = activeFilePanel
 	c.targetFilePanel = targetFilePanel
 }
 
-// Update refreshes the state objects for future rendering (currently does nothing).
 func (c *FxxController) Update() error {
 	return nil
 }
 
-// Render flushes the state objects to the screen.
 func (c *FxxController) Render() error {
 	log.Tracef("controller.Render() %s", c.Name())
 
 	return nil
 }
 
-// IsVisible indicates if the status controller pane is currently initialized.
 func (c *FxxController) IsVisible() bool {
 	return c != nil
 }
 
-// SetVisible is not used for Functional Rune Row
+// SetVisible satisfies Renderer. Footer visibility is managed by the layout.
 func (c *FxxController) SetVisible(visible bool) error {
 	return nil
 }
 
-// GetPrimitive returns graphicElement used by tview framework to render the UI interface
 func (c *FxxController) GraphicElement() GraphicElement {
 	return c.graphicElement
 }
 
-// *** F1-F12 Functions ***
-// quit is the tview callback invoked when the user hits Ctrl+C
-func (c *FxxController) exit() error {
-	c.tviewApp.Stop()
-	return nil
+type fileOperation struct {
+	stat                           func(string) (os.FileInfo, error)
+	source, target                 *FilePanelController
+	sourceRevision, targetRevision uint64
+	path                           string
+	info                           os.FileInfo
 }
 
-func (c *FxxController) dummy() error {
-	return nil
-}
-
-func (c *FxxController) refreshFilePanel(fpc *FilePanelController) error {
-	if fpc == nil {
-		return nil
+func (c *FxxController) captureFileOperation(selectEntry bool) (fileOperation, error) {
+	source, target := c.sourceFilePanel, c.targetFilePanel
+	if source == nil || target == nil {
+		return fileOperation{}, fmt.Errorf("no active file pane")
 	}
-
-	fileTree, err := model.ReadFileTree(fpc.ftv.ModelTree.GetPwd())
-	if err != nil {
-		return err
+	if source.ReadOnly() || target.ReadOnly() {
+		return fileOperation{}, fmt.Errorf("the selected filesystem is read-only")
 	}
-
-	fpc.ftv, err = view.NewFileTreeView(fileTree)
-	if err != nil {
-		return err
-	}
-
-	return fpc.Render()
-}
-
-func copy(source, destination string) error {
-	var err = filepath.Walk(source, func(path string, info os.FileInfo, err error) error {
-		var relPath string = strings.Replace(path, source, "", 1)
-		if relPath == "" {
-			return nil
+	path := source.GetPwd()
+	if selectEntry {
+		node := source.GetSelectedFileNode()
+		if node == nil {
+			return fileOperation{}, fmt.Errorf("select a file or directory")
 		}
-		if info.IsDir() {
-			return os.Mkdir(filepath.Join(destination, relPath), 0755)
-		} else {
-			var data, err1 = ioutil.ReadFile(filepath.Join(source, relPath))
-			if err1 != nil {
-				return err1
+		if node.AbsPath() == path {
+			return fileOperation{}, fmt.Errorf("select an entry other than the parent navigation row")
+		}
+		path = node.AbsPath()
+	}
+	stat := os.Lstat
+	if !selectEntry {
+		stat = os.Stat
+	}
+	info, err := stat(path)
+	if err != nil {
+		return fileOperation{}, fmt.Errorf("check operation source: %w", err)
+	}
+	if !selectEntry && !info.IsDir() {
+		return fileOperation{}, fmt.Errorf("the active pane path %q is no longer a directory", path)
+	}
+	return fileOperation{
+		source: source, target: target, sourceRevision: source.filesystemRevision,
+		targetRevision: target.filesystemRevision, path: path, info: info, stat: stat,
+	}, nil
+}
+
+func (op fileOperation) validateContext() error {
+	if op.source.ReadOnly() || op.target.ReadOnly() ||
+		op.source.filesystemRevision != op.sourceRevision || op.target.filesystemRevision != op.targetRevision {
+		return fmt.Errorf("the filesystem context changed while confirming the operation")
+	}
+	return nil
+}
+
+func (op fileOperation) validateLocalSource() error {
+	current, err := op.stat(op.path)
+	if err != nil {
+		return fmt.Errorf("recheck operation source: %w", err)
+	}
+	if !os.SameFile(op.info, current) {
+		return fmt.Errorf("the operation source %q has been replaced", op.path)
+	}
+	return nil
+}
+
+func (c *FxxController) confirmFileOperation(formID string, modal *tview.Modal, op fileOperation, apply func() error, replace ...func() error) {
+	focus := op.source.GraphicElement()
+	modal.AddButtons([]string{"OK", "Cancel"})
+	if len(replace) > 0 {
+		modal.AddButtons([]string{"Replace…"})
+	}
+	modal.SetDoneFunc(func(_ int, label string) {
+		c.closeModal()
+		switch label {
+		case "Replace…":
+			if err := op.validateContext(); err != nil {
+				c.showError(err, focus)
+			} else if err := replace[0](); err != nil {
+				c.showError(err, focus)
 			}
-			return ioutil.WriteFile(filepath.Join(destination, relPath), data, 0777)
+			return
+		case "OK":
+		default:
+			return
+		}
+		err := op.validateContext()
+		if err == nil {
+			err = apply()
+		}
+		if err != nil {
+			c.showError(err, focus)
 		}
 	})
-	return err
+	c.showModalForm(formID, modal, focus)
 }
 
-// ignoreInput is used as a validator function
+// ignoreInput keeps the captured path in the Remove prompt read-only.
 func ignoreInput(text string, ch rune) bool {
 	return false
 }
 
-func (c *FxxController) F2() error {
-	if c.sourceFilePanel == nil || c.targetFilePanel == nil {
-		return nil
+func operationDestination(directory, value string) (string, error) {
+	if value == "" {
+		return "", fmt.Errorf("enter a destination path")
 	}
+	if filepath.IsAbs(value) {
+		return filepath.Clean(value), nil
+	}
+	return filepath.Join(directory, value), nil
+}
 
-	formId := "formRename"
+func (op fileOperation) request(destination string) fileops.Request {
+	return fileops.Request{Source: op.path, Destination: destination, ExpectedSource: op.info}
+}
+
+func (op fileOperation) refreshAffected() error {
+	return errors.Join(op.source.Refresh(), op.target.Refresh())
+}
+
+func (c *FxxController) F2() error {
+	op, err := c.captureFileOperation(true)
+	if err != nil {
+		return err
+	}
 	label := "Rename :"
-	currentFileName := c.sourceFilePanel.GetSelectedFileNode().Name
-	modalForm := tview.NewModal()
-	modalForm.SetBorder(true)
-	modalForm.SetTitle("Rename: " + currentFileName)
-	modalForm.SetTitleAlign(tview.AlignCenter)
-	modalForm.GetForm().AddInputField(label, currentFileName, 20, nil, nil)
-	modalForm.AddButtons([]string{"OK", "Cancel"})
-	modalForm.SetDoneFunc(func(buttonIndex int, buttonLabel string) {
-		switch buttonLabel {
-		case "OK":
-			sourceFileNode := c.sourceFilePanel.GetSelectedFileNode()
-			targetFileName := modalForm.GetForm().GetFormItemByLabel(label).(*tview.InputField).GetText()
-			if !strings.HasPrefix(targetFileName, "/") {
-				// assume the target directory as current one
-				pwd := c.sourceFilePanel.ftv.ModelTree.GetPwd()
-				targetFileName = pwd + string(os.PathSeparator) + targetFileName
-			}
-
-			err := os.Rename(sourceFileNode.AbsPath(), targetFileName)
-			if err != nil {
-				system.MessageBus.Error(err.Error())
-			}
-
-			err = c.refreshFilePanel(c.sourceFilePanel)
-			if err != nil {
-				system.MessageBus.Error(err.Error())
-			}
-
-			c.hideModalForm(formId)
-		case "Cancel":
-			c.hideModalForm(formId)
+	name := filepath.Base(op.path)
+	modal := tview.NewModal()
+	modal.SetBorder(true)
+	modal.SetTitle("Rename: " + name)
+	modal.SetTitleAlign(tview.AlignCenter)
+	modal.GetForm().AddInputField(label, name, 20, nil, nil)
+	destination := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField)
+	c.confirmFileOperation("formRename", modal, op, func() error {
+		target, err := operationDestination(filepath.Dir(op.path), destination.GetText())
+		if err != nil {
+			return err
 		}
+		result, err := fileops.Rename(context.Background(), op.request(target))
+		if err != nil || !result.Changed {
+			return err
+		}
+		return op.refreshAffected()
 	})
-
-	c.showModalForm(formId, modalForm)
 	return nil
 }
 
 func (c *FxxController) F5() error {
-	if c.sourceFilePanel == nil || c.targetFilePanel == nil {
-		return nil
-	}
-
-	formId := "formCopy"
-	label := "Copy :"
-
-	modalForm := tview.NewModal()
-	modalForm.SetBorder(true)
-	modalForm.SetTitle("Copy: " + c.sourceFilePanel.GetSelectedFileNode().Name)
-	modalForm.SetTitleAlign(tview.AlignCenter)
-
-	defaultTargetFolder := c.targetFilePanel.ftv.ModelTree.GetPwd()
-	if !strings.HasSuffix(defaultTargetFolder, "/"){
-		defaultTargetFolder += string(os.PathSeparator)
-	}
-	modalForm.GetForm().AddInputField(label, defaultTargetFolder, 20, ignoreInput, nil)
-
-	modalForm.AddButtons([]string{"OK", "Cancel"})
-	modalForm.SetDoneFunc(func(buttonIndex int, buttonLabel string) {
-		switch buttonLabel {
-		case "OK":
-			sourceFileNode := c.sourceFilePanel.GetSelectedFileNode()
-			targetFolder := c.targetFilePanel.ftv.ModelTree.GetPwd()
-			if !strings.HasSuffix(targetFolder, "/") {
-				targetFolder += string(os.PathSeparator)
-			}
-
-			targetFileFqfp := targetFolder + string(os.PathSeparator) + sourceFileNode.Name
-			err := copy(sourceFileNode.AbsPath(), targetFileFqfp)
-			if err != nil {
-				system.MessageBus.Error(err.Error())
-			}
-
-			err = c.refreshFilePanel(c.sourceFilePanel)
-			if err != nil {
-				system.MessageBus.Error(err.Error())
-			}
-
-			c.hideModalForm(formId)
-		case "Cancel":
-			c.hideModalForm(formId)
-		}
-	})
-
-	c.showModalForm(formId, modalForm)
-	return nil
+	return c.sendFileOperation("formCopy", "Copy", fileops.Copy)
 }
 
 func (c *FxxController) F6() error {
-	if c.sourceFilePanel == nil || c.targetFilePanel == nil {
-		return nil
+	return c.sendFileOperation("formMove", "Move", fileops.Move)
+}
+
+func (c *FxxController) sendFileOperation(formID, action string, apply func(context.Context, fileops.Request) (fileops.Result, error)) error {
+	op, err := c.captureFileOperation(true)
+	if err != nil {
+		return err
 	}
-
-	formId := "formMove"
-	label := "Move :"
-
-	modalForm := tview.NewModal()
-	modalForm.SetBorder(true)
-	modalForm.SetTitle("Move: " + c.sourceFilePanel.GetSelectedFileNode().AbsPath())
-	modalForm.SetTitleAlign(tview.AlignCenter)
-
-	sourceFileNode := c.sourceFilePanel.GetSelectedFileNode()
-	defaultTargetFolder := c.targetFilePanel.ftv.ModelTree.GetPwd()
-	defaultTargetFileFqfp := defaultTargetFolder + string(os.PathSeparator) + sourceFileNode.Name
-	modalForm.GetForm().AddInputField(label, defaultTargetFileFqfp, 20, nil, nil)
-
-	modalForm.AddButtons([]string{"OK", "Cancel"})
-	modalForm.SetDoneFunc(func(buttonIndex int, buttonLabel string) {
-		switch buttonLabel {
-		case "OK":
-			targetFileName := modalForm.GetForm().GetFormItemByLabel(label).(*tview.InputField).GetText()
-			err := os.Rename(sourceFileNode.AbsPath(), targetFileName)
-			if err != nil {
-				system.MessageBus.Error(err.Error())
-			}
-
-			err = c.refreshFilePanel(c.sourceFilePanel)
-			if err != nil {
-				system.MessageBus.Error(err.Error())
-			}
-
-			c.hideModalForm(formId)
-		case "Cancel":
-			c.hideModalForm(formId)
+	name := filepath.Base(op.path)
+	directory := op.target.GetPwd()
+	label := action + " to"
+	modal := tview.NewModal()
+	modal.SetBorder(true)
+	modal.SetTitle(action + ": " + name)
+	modal.SetTitleAlign(tview.AlignCenter)
+	modal.GetForm().AddInputField(label, filepath.Join(directory, name), 20, nil, nil)
+	destination := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField)
+	run := func() error {
+		target, err := operationDestination(directory, destination.GetText())
+		if err != nil {
+			return err
 		}
-	})
+		request := op.request(target)
+		return c.runOperation(action, target, op, func(ctx context.Context) (fileops.Result, error) {
+			return apply(ctx, request)
+		})
+	}
+	if formID == "formMove" {
+		c.confirmFileOperation(formID, modal, op, run, func() error {
+			target, err := operationDestination(directory, destination.GetText())
+			if err != nil {
+				return err
+			}
+			return c.confirmReplace(op, target)
+		})
+	} else {
+		c.confirmFileOperation(formID, modal, op, run)
+	}
+	return nil
+}
 
-	c.showModalForm(formId, modalForm)
+func (c *FxxController) confirmReplace(op fileOperation, target string) error {
+	info, err := os.Lstat(target)
+	if err != nil {
+		return fmt.Errorf("inspect existing replacement destination: %w", err)
+	}
+	if !op.info.Mode().IsRegular() || !info.Mode().IsRegular() || os.SameFile(op.info, info) {
+		return fmt.Errorf("replacement requires two distinct regular files")
+	}
+	modal := tview.NewModal()
+	modal.SetTitle("Confirm Replace")
+	modal.SetText(tview.Escape(fmt.Sprintf(
+		"Move %q to %q and replace the existing file? Replacement uses a backup and is not atomic.", op.path, target)))
+	c.confirmFileOperation("formReplace", modal, op, func() error {
+		directory := os.Getenv("9OFM_RECOVERY_DIR")
+		if directory == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			directory = filepath.Join(home, ".9ofm", "recovery")
+		}
+		request := fileops.ReplaceRequest{Request: op.request(target), ExpectedDestination: info, JournalDirectory: directory}
+		return c.runOperation("Replace", target, op, func(ctx context.Context) (fileops.Result, error) {
+			return fileops.Replace(ctx, request)
+		})
+	})
 	return nil
 }
 
 func (c *FxxController) F7() error {
-	if c.sourceFilePanel == nil || c.targetFilePanel == nil {
-		return nil
+	op, err := c.captureFileOperation(false)
+	if err != nil {
+		return err
 	}
-
-	formId := "formMkdir"
 	label := "New directory name:"
-	modalForm := tview.NewModal()
-	modalForm.SetBorder(true)
-	modalForm.SetTitle("Create Folder")
-	modalForm.SetTitleAlign(tview.AlignCenter)
-	modalForm.GetForm().AddInputField(label, "", 20, nil, nil)
-	modalForm.AddButtons([]string{"OK", "Cancel"})
-	modalForm.SetDoneFunc(func(buttonIndex int, buttonLabel string) {
-		switch buttonLabel {
-		case "OK":
-			newFolderName := modalForm.GetForm().GetFormItemByLabel(label).(*tview.InputField).GetText()
-			fqfp := c.sourceFilePanel.GetPwd() + string(os.PathSeparator) + newFolderName
-			err := os.Mkdir(fqfp, 0755)
-			if err != nil {
-				system.MessageBus.Error(err.Error())
-			}
-
-			err = c.refreshFilePanel(c.sourceFilePanel)
-			if err != nil {
-				system.MessageBus.Error(err.Error())
-			}
-
-			c.hideModalForm(formId)
-		case "Cancel":
-			c.hideModalForm(formId)
+	modal := tview.NewModal()
+	modal.SetBorder(true)
+	modal.SetTitle("Create Folder")
+	modal.SetTitleAlign(tview.AlignCenter)
+	modal.GetForm().AddInputField(label, "", 20, nil, nil)
+	c.confirmFileOperation("formMkdir", modal, op, func() error {
+		if err := op.validateLocalSource(); err != nil {
+			return err
 		}
+		name := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField).GetText()
+		target := op.path + string(os.PathSeparator) + name
+		if err := os.Mkdir(target, 0755); err != nil {
+			return err
+		}
+		return op.source.Refresh()
 	})
-
-	c.showModalForm(formId, modalForm)
 	return nil
 }
 
 func (c *FxxController) F8() error {
-	if c.sourceFilePanel == nil || c.targetFilePanel == nil {
-		return nil
+	op, err := c.captureFileOperation(true)
+	if err != nil {
+		return err
 	}
-
-	formId := "formRmdir"
 	label := "Delete Folder"
-	modalForm := tview.NewModal()
-	modalForm.SetBorder(true)
-	modalForm.SetTitle("Delete Folder")
-	modalForm.SetTitleAlign(tview.AlignCenter)
-
-	sourceFileNode := c.sourceFilePanel.GetSelectedFileNode()
-	modalForm.GetForm().AddInputField(label, sourceFileNode.AbsPath(), 20, ignoreInput, nil)
-	modalForm.AddButtons([]string{"OK", "Cancel"})
-	modalForm.SetDoneFunc(func(buttonIndex int, buttonLabel string) {
-		switch buttonLabel {
-		case "OK":
-			err := os.Remove(sourceFileNode.AbsPath())
-			if err != nil {
-				system.MessageBus.Error(err.Error())
-			}
-
-			err = c.refreshFilePanel(c.sourceFilePanel)
-			if err != nil {
-				system.MessageBus.Error(err.Error())
-			}
-
-			c.hideModalForm(formId)
-		case "Cancel":
-			c.hideModalForm(formId)
+	modal := tview.NewModal()
+	modal.SetBorder(true)
+	modal.SetTitle(label)
+	modal.SetTitleAlign(tview.AlignCenter)
+	modal.GetForm().AddInputField(label, op.path, 20, ignoreInput, nil)
+	c.confirmFileOperation("formRmdir", modal, op, func() error {
+		if err := op.validateLocalSource(); err != nil {
+			return err
 		}
+		if err := os.Remove(op.path); err != nil {
+			return err
+		}
+		return op.source.Refresh()
 	})
-
-	c.showModalForm(formId, modalForm)
 	return nil
 }
 
 func (c *FxxController) F10() error {
-	modalWindow := tview.NewModal()
-	modalWindow.SetText("Do you want to quit the application?")
-	modalWindow.AddButtons([]string{"Quit", "Cancel"})
-	modalWindow.SetDoneFunc(func(buttonIndex int, buttonLabel string) {
-		if buttonLabel == "Quit" {
-			_ = c.exit()
+	modal := tview.NewModal()
+	modal.SetText("Do you want to quit the application?")
+	modal.AddButtons([]string{"Quit", "Cancel"})
+	modal.SetDoneFunc(func(_ int, label string) {
+		c.closeModal()
+		if label == "Quit" {
+			c.tviewApp.Stop()
 		}
 	})
-
-	// Display and focus the dialog
-	c.tviewApp.SetRoot(modalWindow, false)
-
+	c.showModalForm("formQuit", modal, c.paneFocus())
 	return nil
 }
 
-func (c *FxxController) hideModalForm(formId string) {
-	c.pages.HidePage(formId)
-	c.pages.RemovePage(formId)
-	c.tviewApp.SetFocus(c.sourceFilePanel.graphicElement)
+func (c *FxxController) paneFocus() tview.Primitive {
+	if c.sourceFilePanel != nil {
+		return c.sourceFilePanel.GraphicElement()
+	}
+	return c.tviewApp.GetFocus()
 }
 
-func (c *FxxController) showModalForm(formId string, form tview.Primitive) {
-	c.pages.AddPage(
-		formId,
-		form,
-		false,
-		true,
-	)
+func (c *FxxController) showError(err error, focus tview.Primitive) {
+	modal := tview.NewModal()
+	modal.SetTitle("File operation")
+	modal.SetText(tview.Escape(err.Error()))
+	modal.AddButtons([]string{"OK"})
+	modal.SetDoneFunc(func(int, string) { c.closeModal() })
+	c.showModalForm("fileOperationError", modal, focus)
+}
+
+func (c *FxxController) closeModal() {
+	page, focus := c.modalPage, c.restoreFocus
+	c.modalPage, c.restoreFocus = "", nil
+	c.pages.RemovePage(page)
+	c.tviewApp.SetFocus(focus)
+}
+
+func (c *FxxController) showModalForm(formID string, form *tview.Modal, focus tview.Primitive) {
+	c.modalPage, c.restoreFocus = formID, focus
+	c.pages.AddPage(formID, form, true, true)
+	c.tviewApp.SetFocus(form)
 }

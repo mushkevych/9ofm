@@ -179,7 +179,6 @@ func (tree *FileTreeModel) StringArrayBetween(start, stop int) ([][]string, []*F
 	return result, fileNodes
 }
 
-
 // Clone returns a copy of the given FileTreeModel
 func (tree *FileTreeModel) Clone() *FileTreeModel {
 	newTree := NewFileTreeModel()
@@ -230,6 +229,10 @@ func (tree *FileTreeModel) GetNode(fqfp string) (*FileNode, error) {
 
 // AddPath adds a new node to the tree when given fully qualified file path and optional payload
 func (tree *FileTreeModel) AddPath(fqfp string, info FileInfo) (*FileNode, []*FileNode, error) {
+	return tree.addPath(fqfp, info, os.Stat)
+}
+
+func (tree *FileTreeModel) addPath(fqfp string, info FileInfo, stat func(string) (os.FileInfo, error)) (*FileNode, []*FileNode, error) {
 	fqfp = path.Clean(fqfp)
 	if fqfp == "." {
 		return nil, nil, fmt.Errorf("cannot add relative path '%s'", fqfp)
@@ -254,7 +257,7 @@ func (tree *FileTreeModel) AddPath(fqfp string, info FileInfo) (*FileNode, []*Fi
 			} else {
 				// this is an intermediary node in the absolute path
 				// for instance: /a/b/intermediary/the_child
-				osFileInfo, err := os.Stat(currentFqfp)
+				osFileInfo, err := stat(currentFqfp)
 				fileInfo := NewFileInfo(currentFqfp, osFileInfo, err)
 				node = node.AddChild(name, fileInfo)
 			}
@@ -262,7 +265,7 @@ func (tree *FileTreeModel) AddPath(fqfp string, info FileInfo) (*FileNode, []*Fi
 			addedNodes = append(addedNodes, node)
 			if node == nil {
 				// the child could not be added
-				return node, addedNodes, fmt.Errorf(fmt.Sprintf("could not add child node: '%s' (path: '%s')", name, fqfp))
+				return node, addedNodes, fmt.Errorf("could not add child node: '%s' (path: '%s')", name, fqfp)
 			}
 		}
 	}

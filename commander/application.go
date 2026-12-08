@@ -1,21 +1,33 @@
 package commander
 
 import (
-	"github.com/gdamore/tcell/v2"
+	"fmt"
+
+	tview "codeberg.org/tslocum/cview"
+	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/controller"
 	"github.com/mushkevych/9ofm/commander/model"
-	tview "gitlab.com/tslocum/cview"
+	"github.com/mushkevych/9ofm/commander/view"
 
 	log "github.com/sirupsen/logrus"
 )
 
+const (
+	mainPage      = "mainLayout"
+	namespacePage = "namespace"
+)
+
 type Application struct {
-	tviewApp   *tview.Application
-	AlphaPanel *controller.FilePanelController
-	BetaPanel  *controller.FilePanelController
-	BottomRow  *controller.FxxController
-	flexLayout *tview.Flex
-	pages      *tview.Pages
+	tviewApp        *tview.Application
+	AlphaPanel      *controller.FilePanelController
+	BetaPanel       *controller.FilePanelController
+	BottomRow       *controller.FxxController
+	flexLayout      *tview.Flex
+	pages           *tview.Pages
+	namespaceKey    func(*tcell.EventKey) bool
+	closeNamespace  func()
+	activeFilePanel *controller.FilePanelController
+	editorFile      *model.EditorFile
 }
 
 func (app *Application) Renderers() []controller.Renderer {
@@ -26,8 +38,8 @@ func (app *Application) Renderers() []controller.Renderer {
 	}
 }
 
-func NewApplication(tviewApp *tview.Application) (*Application, error) {
-	application, err := buildControllers(tviewApp)
+func NewApplication(tviewApp *tview.Application, alphaRoot, betaRoot string) (*Application, error) {
+	application, err := buildControllers(tviewApp, alphaRoot, betaRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -44,46 +56,84 @@ func NewApplication(tviewApp *tview.Application) (*Application, error) {
 	return application, nil
 }
 
-func buildControllers(tviewApp *tview.Application) (*Application, error) {
-	alphaFileTree, err := model.ReadFileTree("/")
-	if err != nil {
-		return nil, err
-	}
-	AlphaPanel, err := controller.NewFilePanelController(tviewApp, "alphaFilePanel", alphaFileTree)
-	if err != nil {
-		return nil, err
-	}
-
-	betaFileTree, err := model.ReadFileTree("/")
-	if err != nil {
-		return nil, err
-	}
-	BetaPanel, err := controller.NewFilePanelController(tviewApp, "betaFilePanel", betaFileTree)
-	if err != nil {
-		return nil, err
-	}
-
+func buildControllers(tviewApp *tview.Application, alphaRoot, betaRoot string) (*Application, error) {
 	pages := tview.NewPages()
 	application := &Application{
 		tviewApp:   tviewApp,
-		AlphaPanel: AlphaPanel,
-		BetaPanel:  BetaPanel,
+		AlphaPanel: controller.NewFilePanelController("alphaFilePanel"),
+		BetaPanel:  controller.NewFilePanelController("betaFilePanel"),
 		BottomRow:  controller.NewFxxController(tviewApp, pages),
 		flexLayout: tview.NewFlex(),
 		pages:      pages,
 	}
 
+	if err := application.switchFilesystem(model.NewLocalFilesystemSession(), alphaRoot, betaRoot); err != nil {
+		return nil, err
+	}
+
 	return application, nil
+}
+
+func (app *Application) switchFilesystem(filesystem model.FilesystemSession, alphaRoot, betaRoot string) error {
+	if app.BottomRow.BlocksContextChanges() {
+		return fmt.Errorf("a file operation is still running")
+	}
+	views, err := loadPaneViews(filesystem, alphaRoot, betaRoot)
+	if err != nil {
+		return err
+	}
+	app.installFilesystem(filesystem, views)
+	return nil
+}
+
+func loadPaneViews(filesystem model.FilesystemSession, alphaRoot, betaRoot string) ([2]*view.FileTreeView, error) {
+	var views [2]*view.FileTreeView
+	for i, path := range [...]string{alphaRoot, betaRoot} {
+		var err error
+		views[i], err = loadPaneView(filesystem, path)
+		if err != nil {
+			return views, fmt.Errorf("panel %c: %w", 'A'+i, err)
+		}
+	}
+	return views, nil
+}
+
+func loadPaneView(filesystem model.FilesystemSession, path string) (*view.FileTreeView, error) {
+	tree, err := filesystem.ReadFileTree(path)
+	if err != nil {
+		return nil, err
+	}
+	return view.NewFileTreeView(tree)
+}
+
+func (app *Application) installFilesystem(filesystem model.FilesystemSession, views [2]*view.FileTreeView) {
+	for i, panel := range [...]*controller.FilePanelController{app.AlphaPanel, app.BetaPanel} {
+		panel.InstallFilesystem(filesystem, views[i])
+	}
+}
+
+func (app *Application) Run() error {
+	app.BottomRow.EnableOperationWorkers()
+	return app.tviewApp.Run()
+}
+
+func (app *Application) Close() {
+	app.BottomRow.StopOperations()
+	if app.editorFile != nil {
+		if err := app.editorFile.Close(); err != nil {
+			log.WithError(err).Error("close editor directory")
+		}
+		app.editorFile = nil
+	}
+	if app.closeNamespace != nil {
+		app.closeNamespace()
+	}
 }
 
 func (app *Application) buildLayout() error {
 	app.flexLayout.SetDirection(tview.FlexRow)
 
-	// header
-	header := tview.NewBox()
-	header.SetBorder(true)
-	header.SetTitle("Header")
-	app.flexLayout.AddItem(header, 1, 1, false)
+	app.addNamespaceHeader()
 
 	// panels
 	panels := tview.NewFlex()
@@ -95,12 +145,28 @@ func (app *Application) buildLayout() error {
 	// bottom row with F1-F12 buttons
 	app.flexLayout.AddItem(app.BottomRow.GraphicElement(), 1, 1, false)
 
-	app.pages.AddPage("mainLayout", app.flexLayout, true, true)
+	app.flexLayout.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		if name, _ := app.pages.GetFrontPage(); name != mainPage {
+			return action, nil
+		}
+		return action, event
+	})
+	app.pages.AddPage(mainPage, app.flexLayout, true, true)
 	app.tviewApp.SetRoot(app.pages, true)
 	app.tviewApp.EnableMouse(true)
 
+	app.tviewApp.SetAfterFocusFunc(func(focus tview.Primitive) {
+		switch focus {
+		case app.AlphaPanel.GraphicElement():
+			app.activeFilePanel = app.AlphaPanel
+			app.BottomRow.SetFilePanels(app.AlphaPanel, app.BetaPanel)
+		case app.BetaPanel.GraphicElement():
+			app.activeFilePanel = app.BetaPanel
+			app.BottomRow.SetFilePanels(app.BetaPanel, app.AlphaPanel)
+		}
+	})
+	app.BottomRow.SetFileActions(app.openFileViewer, app.openFileEditor)
 	app.tviewApp.SetFocus(app.AlphaPanel.GraphicElement())
-	app.BottomRow.SetFilePanels(app.AlphaPanel, app.BetaPanel)
 	return nil
 }
 
@@ -119,19 +185,49 @@ func (app *Application) Render() error {
 
 func (app *Application) registerGlobalKeymaps() error {
 	app.tviewApp.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		var err error
+		name, _ := app.pages.GetFrontPage()
+		if app.BottomRow.BlocksContextChanges() {
+			if app.BottomRow.HandleKey(event.Key()) {
+				return nil
+			}
+			return event
+		}
+		if name == editorPreviewPage || name == fileViewerPage || name == fileEditorPage || name == viewerDialogPage {
+			if event.Key() == tcell.KeyCtrlC {
+				if name == fileEditorPage {
+					if focus := app.tviewApp.GetFocus(); focus != nil {
+						if handler := focus.InputHandler(); handler != nil {
+							handler(event, app.tviewApp.SetFocus)
+						}
+					}
+				}
+				return nil
+			}
+			return event
+		}
+		if app.namespaceKey != nil && app.namespaceKey(event) {
+			return nil
+		}
+		if name == namespacePage {
+			return event
+		}
+		if app.BottomRow.HandleKey(event.Key()) {
+			return nil
+		}
+		if name != mainPage {
+			return event
+		}
 		switch event.Key() {
+		case tcell.KeyCtrlE:
+			app.openEditorPreview()
+			return nil
 		case tcell.KeyTab:
-			err = app.ToggleActiveFilePanel()
-		default:
-			// adding F1-F12 key hook to the global keymaps
-			fxxEventHandler := app.BottomRow.GraphicElement().GetInputCapture()
-			fxxEventHandler(event)
+			if err := app.ToggleActiveFilePanel(); err != nil {
+				log.WithError(err).Error("switch file panes")
+			}
+			return nil
 		}
 
-		if err != nil {
-			log.WithError(err)
-		}
 		return event
 	})
 	return nil
@@ -139,12 +235,12 @@ func (app *Application) registerGlobalKeymaps() error {
 
 // ToggleActiveFilePanel switches between the two file panels
 func (app *Application) ToggleActiveFilePanel() (err error) {
-	v := app.tviewApp.GetFocus()
-	if v == nil || v == app.AlphaPanel.GraphicElement() {
-		app.BottomRow.SetFilePanels(app.BetaPanel, app.AlphaPanel)
+	if app.BottomRow.BlocksContextChanges() {
+		return fmt.Errorf("a file operation is still running")
+	}
+	if app.activeFilePanel == app.AlphaPanel {
 		app.tviewApp.SetFocus(app.BetaPanel.GraphicElement())
 	} else {
-		app.BottomRow.SetFilePanels(app.AlphaPanel, app.BetaPanel)
 		app.tviewApp.SetFocus(app.AlphaPanel.GraphicElement())
 	}
 

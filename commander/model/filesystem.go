@@ -1,32 +1,103 @@
 package model
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
+
+	"github.com/mushkevych/9ofm/internal/direntries"
 )
 
-// ReadFileTree reads directory specified by the fqfp (Fully Qualified File AbsPath)
+// FilesystemSession resolves logical paths against one filesystem root.
+type FilesystemSession struct {
+	root  DirectoryReader
+	local bool
+}
+
+func NewLocalFilesystemSession() FilesystemSession {
+	return FilesystemSession{root: fsDirectoryReader{os.DirFS("/")}, local: true}
+}
+
+func NewReadOnlyFilesystemSession(root fs.FS) FilesystemSession {
+	return NewReadOnlyDirectorySession(fsDirectoryReader{root})
+}
+
+func NewReadOnlyDirectorySession(root DirectoryReader) FilesystemSession {
+	return FilesystemSession{root: root}
+}
+
+type DirectoryReader interface {
+	Stat(string) (fs.FileInfo, error)
+	Lstat(string) (fs.FileInfo, error)
+	ReadDir(string) ([]fs.DirEntry, error)
+}
+
+type fsDirectoryReader struct{ fs.FS }
+
+func (r fsDirectoryReader) Stat(name string) (fs.FileInfo, error)      { return fs.Stat(r.FS, name) }
+func (r fsDirectoryReader) Lstat(name string) (fs.FileInfo, error)     { return fs.Lstat(r.FS, name) }
+func (r fsDirectoryReader) ReadDir(name string) ([]fs.DirEntry, error) { return fs.ReadDir(r.FS, name) }
+
+func (s FilesystemSession) ReadOnly() bool {
+	return !s.local
+}
+
+var ErrNotDirectory = errors.New("not a directory")
+
+// ReadFileTree reads a directory in the current process namespace.
 func ReadFileTree(fqfp string) (*FileTreeModel, error) {
-	fileTree := NewFileTreeModel()
+	return NewLocalFilesystemSession().ReadFileTree(fqfp)
+}
 
-	err := filepath.Walk(fqfp, func(path string, info os.FileInfo, err error) error {
+func (s FilesystemSession) ReadFileTree(fqfp string) (*FileTreeModel, error) {
+	if s.local {
+		var err error
+		fqfp, err = filepath.Abs(fqfp)
 		if err != nil {
-			return nil
+			return nil, err
 		}
-
-		fileInfo := NewFileInfo(path, info, err)
-		_, _, err = fileTree.AddPath(path, fileInfo)
-
-		if fileInfo.IsDir() && path != fqfp {
-			return filepath.SkipDir // skip walking nested directories and its content.
+	}
+	if !strings.HasPrefix(fqfp, "/") {
+		return nil, fmt.Errorf("open %q through a path under / in the current namespace", fqfp)
+	}
+	fqfp = path.Clean(fqfp)
+	stat := func(logicalPath string) (os.FileInfo, error) {
+		return s.root.Stat(filesystemPath(logicalPath))
+	}
+	root, err := stat(fqfp)
+	if err != nil {
+		return nil, err
+	}
+	if !root.IsDir() {
+		return nil, fmt.Errorf("%q: %w", fqfp, ErrNotDirectory)
+	}
+	entries, err := direntries.Read(s.root, filesystemPath(fqfp))
+	if err != nil {
+		return nil, err
+	}
+	fileTree := NewFileTreeModel()
+	if _, _, err := fileTree.addPath(fqfp, NewFileInfo(fqfp, root, nil), stat); err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		child := path.Join(fqfp, entry.Name)
+		if _, _, err := fileTree.addPath(child, NewFileInfo(child, entry.Info, nil), stat); err != nil {
+			return nil, err
 		}
-		return nil
-	})
-
-	// Add parent directory reference ".."
+	}
 	if err := fileTree.SetPwd(fqfp); err != nil {
 		return nil, err
 	}
+	return fileTree, nil
+}
 
-	return fileTree, err
+func filesystemPath(logicalPath string) string {
+	if logicalPath == "/" {
+		return "."
+	}
+	return strings.TrimPrefix(logicalPath, "/")
 }

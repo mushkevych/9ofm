@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Static analysis
+        run: go vet ./...
+
+      - name: Unit tests
+        run: go test ./...
+
+      - name: Plan 9 build
+        run: GOOS=plan9 GOARCH=amd64 go build ./...
