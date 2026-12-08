@@ -32,6 +32,7 @@ type Application struct {
 	editorFile      *model.EditorFile
 	filesystem      model.FilesystemSession
 	searches        *controller.FileSearchController
+	fileSearch      fileSearchUI
 }
 
 func (app *Application) Renderers() []controller.Renderer {
@@ -118,6 +119,7 @@ func (app *Application) installFilesystem(filesystem model.FilesystemSession, vi
 	var detached <-chan struct{}
 	if app.filesystem.ContextID() != filesystem.ContextID() {
 		detached = app.searches.Detach(app.filesystem.ContextID())
+		app.invalidateFileSearch()
 	}
 	app.filesystem = filesystem
 	for i, panel := range [...]*controller.FilePanelController{app.AlphaPanel, app.BetaPanel} {
@@ -218,6 +220,7 @@ func (app *Application) buildLayout() error {
 		}
 	})
 	app.BottomRow.SetFileActions(app.openFileViewer, app.openFileEditor)
+	app.updateSearchActions()
 	app.tviewApp.SetFocus(app.AlphaPanel.GraphicElement())
 	return nil
 }
@@ -259,6 +262,21 @@ func (app *Application) registerGlobalKeymaps() error {
 						}
 					}
 				}
+				return nil
+			}
+			return event
+		}
+		if event.Key() == tcell.KeyF11 && event.Modifiers()&tcell.ModCtrl != 0 {
+			switch name {
+			case mainPage:
+				app.reopenFileSearch()
+				return nil
+			case fileSearchResultsPage:
+				return nil
+			}
+		}
+		if isFileSearchPage(name) {
+			if event.Key() == tcell.KeyCtrlC {
 				return nil
 			}
 			return event

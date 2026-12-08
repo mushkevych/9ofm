@@ -29,6 +29,7 @@ type Result struct {
 }
 
 type Progress struct {
+	RootReady          bool
 	Matches            int
 	ScannedEntries     int
 	ScannedDirectories int
@@ -174,7 +175,13 @@ func (w *walker) walk(dir string, info fs.FileInfo, ancestors []fs.FileInfo) err
 	w.publishProgress()
 	var children []directory
 	seen := make(map[string]struct{})
-	err := w.enumerate(dir, info, func(entry fs.DirEntry) bool {
+	ready := func() {
+		if len(ancestors) == 1 && !w.report.RootReady {
+			w.report.RootReady = true
+			w.publishProgress()
+		}
+	}
+	err := w.enumerate(dir, info, ready, func(entry fs.DirEntry) bool {
 		if w.ctx.Err() != nil {
 			return false
 		}
@@ -289,7 +296,7 @@ func directoryChanged(expected, current fs.FileInfo) bool {
 	return sameDirectory(expected, expected) && sameDirectory(current, current) && !sameDirectory(expected, current)
 }
 
-func (w *walker) enumerate(dir string, expected fs.FileInfo, visit func(fs.DirEntry) bool) (err error) {
+func (w *walker) enumerate(dir string, expected fs.FileInfo, ready func(), visit func(fs.DirEntry) bool) (err error) {
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
@@ -300,13 +307,16 @@ func (w *walker) enumerate(dir string, expected fs.FileInfo, visit func(fs.DirEn
 			return err
 		}
 		if err == nil {
-			return enumerateOpen(w.ctx, file, expected, visit)
+			return enumerateOpen(w.ctx, file, expected, ready, visit)
 		}
 	}
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
 	entries, err := w.reader.ReadDir(name)
+	if err == nil {
+		ready()
+	}
 	for _, entry := range entries {
 		if !visit(entry) {
 			break
@@ -315,7 +325,7 @@ func (w *walker) enumerate(dir string, expected fs.FileInfo, visit func(fs.DirEn
 	return err
 }
 
-func enumerateOpen(ctx context.Context, file fs.ReadDirFile, expected fs.FileInfo, visit func(fs.DirEntry) bool) (err error) {
+func enumerateOpen(ctx context.Context, file fs.ReadDirFile, expected fs.FileInfo, ready func(), visit func(fs.DirEntry) bool) (err error) {
 	defer func() { err = errors.Join(err, file.Close()) }()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -332,6 +342,9 @@ func enumerateOpen(ctx context.Context, file fs.ReadDirFile, expected fs.FileInf
 			return err
 		}
 		entries, err := file.ReadDir(directoryBatch)
+		if err == nil || errors.Is(err, io.EOF) {
+			ready()
+		}
 		for _, entry := range entries {
 			if !visit(entry) {
 				if errors.Is(err, io.EOF) {

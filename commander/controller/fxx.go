@@ -35,6 +35,7 @@ type FxxController struct {
 	targetFilePanel *FilePanelController
 	openViewer      func()
 	openEditor      func()
+	baseActions     []view.Action
 }
 
 func NewFxxController(app *tview.Application, pages *tview.Pages) *FxxController {
@@ -64,9 +65,23 @@ func NewFxxController(app *tview.Application, pages *tview.Pages) *FxxController
 			},
 		})
 	}
+	c.baseActions = actions
 	c.bar = view.NewActionBar(c.theme, actions...)
 	c.graphicElement = c.bar
 	return c
+}
+
+func (c *FxxController) SetSearchActions(search, results func()) {
+	actions := append([]view.Action(nil), c.baseActions...)
+	if results != nil {
+		back := len(actions) - 1
+		actions = append(actions, actions[back])
+		actions[back] = view.Action{Key: tcell.KeyF9, Label: "F9 Results", ShortLabel: "F9 Res", Run: results,
+			Enabled: func() bool { return !c.BlocksContextChanges() && c.modalPage == "" }}
+	}
+	actions = append(actions, view.Action{Key: tcell.KeyF11, Label: "F11 Search", ShortLabel: "F11 Srch", Run: search,
+		Enabled: func() bool { return !c.BlocksContextChanges() && c.modalPage == "" }})
+	c.bar.SetActions(actions...)
 }
 
 func (c *FxxController) viewFile() error {

@@ -94,3 +94,28 @@ The Plan 9 AMD64 cross-build and all seven native 9front suites passed in
 QEMU, including the worker and namespace regression tests.
 
 Implementation commit: `0ded9be`.
+
+## Increment 4 — F11 and Search Results
+
+The commander footer opens File Search with F11. The form defaults to the
+active pane and restores the current query when opened from results. Initial
+directory enumeration runs on the worker; a validation error stays in the
+form. Replacing a running search requires confirmation and waits for that
+worker to stop before starting the new query. Cancelling the form preserves
+the previous results.
+
+Search Results uses the full terminal width and the Graphite ActionBar.
+Discovery order appends batches. Other sort modes merge sorted batches into
+a row index while retaining the selected entry's identity. Only visible rows
+are drawn. Left and Right scroll paths by display width, and control
+characters are sanitized at render time. F10 leaves results and background
+searches intact. Ctrl+F11 reopens them where available; F9 Results is the
+visible unmodified fallback on the commander footer.
+
+Host verification passed with `go test -race ./...`. Tests cover the raw
+terminal key sequences at 80×36 and 120×48, invalid glob recovery,
+prepopulated queries, both reopen routes, replacement of a blocked search,
+sorting and selection across batches and resize, horizontal and mouse
+scrolling, and the full-width Graphite footer. Opening, navigating to, and
+operating on result entries remain in Increments 5 and 6.
+The Plan 9 AMD64 cross-build and eight native suites passed in QEMU.

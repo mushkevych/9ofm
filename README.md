@@ -104,6 +104,22 @@ are ineligible for saving. A writable 9P server must support the staging
 and exclusive rename operations. If a save cannot be verified, the
 Editor retains your modified buffer.
 
+## File Search
+
+Press **F11 Search** in the file manager to find file and directory names
+in the active filesystem context. Choose a root, a glob, literal substring,
+or regular expression, and whether to include subdirectories, hidden
+entries, and system or device trees. Press **Enter** in the root or pattern
+field or choose **Start Search**. The full-width results panel updates as
+matches arrive.
+
+In results, **F9 Sort** changes the order, and **Left/Right** scroll long
+paths. **Esc** requests cancellation while searching. **F10 Back** returns
+to the file manager and leaves the search running. Use **F9 Results** in
+the file manager or **Ctrl+F11** where the terminal supports it to reopen
+the last results. Starting another search from the results panel brings
+back the previous query.
+
 ## Moving files
 
 Press `F6` or click **MOVE** to move the selected entry to the other pane.
