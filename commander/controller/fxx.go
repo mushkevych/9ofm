@@ -11,6 +11,7 @@ import (
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
+	"github.com/mushkevych/9ofm/commander/view"
 	"github.com/mushkevych/9ofm/fileops"
 	log "github.com/sirupsen/logrus"
 )
@@ -37,6 +38,7 @@ type FxxController struct {
 
 func NewFxxController(app *tview.Application, pages *tview.Pages) *FxxController {
 	c := &FxxController{tviewApp: app, pages: pages, name: "bottom_row"}
+	theme := view.ThemeFor(app)
 	flex := tview.NewFlex()
 	c.actions = make(map[tcell.Key]func() error)
 	for _, action := range []struct {
@@ -58,12 +60,14 @@ func NewFxxController(app *tview.Application, pages *tview.Pages) *FxxController
 			label := tview.NewTextView()
 			label.SetText(action.label)
 			label.SetTextAlign(tview.AlignCenter)
-			label.SetTextColor(tcell.ColorGray)
+			label.SetTextColor(theme.DisabledAction.GetForeground())
+			label.SetBackgroundColor(theme.DisabledAction.GetBackground())
 			flex.AddItem(label, 0, 1, false)
 			continue
 		}
 		c.actions[action.key] = action.run
 		button := tview.NewButton(action.label)
+		theme.StyleButton(button)
 		button.SetSelectedFunc(func() { c.HandleKey(action.key) })
 		flex.AddItem(button, 0, 1, false)
 	}

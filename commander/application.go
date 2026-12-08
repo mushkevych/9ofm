@@ -19,6 +19,7 @@ const (
 
 type Application struct {
 	tviewApp        *tview.Application
+	theme           view.Theme
 	AlphaPanel      *controller.FilePanelController
 	BetaPanel       *controller.FilePanelController
 	BottomRow       *controller.FxxController
@@ -57,11 +58,14 @@ func NewApplication(tviewApp *tview.Application, alphaRoot, betaRoot string) (*A
 }
 
 func buildControllers(tviewApp *tview.Application, alphaRoot, betaRoot string) (*Application, error) {
+	theme := view.ThemeFor(tviewApp)
+	theme.ApplyDefaults()
 	pages := tview.NewPages()
 	application := &Application{
 		tviewApp:   tviewApp,
-		AlphaPanel: controller.NewFilePanelController("alphaFilePanel"),
-		BetaPanel:  controller.NewFilePanelController("betaFilePanel"),
+		theme:      theme,
+		AlphaPanel: controller.NewFilePanelController("alphaFilePanel", theme),
+		BetaPanel:  controller.NewFilePanelController("betaFilePanel", theme),
 		BottomRow:  controller.NewFxxController(tviewApp, pages),
 		flexLayout: tview.NewFlex(),
 		pages:      pages,
@@ -158,9 +162,13 @@ func (app *Application) buildLayout() error {
 	app.tviewApp.SetAfterFocusFunc(func(focus tview.Primitive) {
 		switch focus {
 		case app.AlphaPanel.GraphicElement():
+			app.AlphaPanel.SetActive(true, app.theme)
+			app.BetaPanel.SetActive(false, app.theme)
 			app.activeFilePanel = app.AlphaPanel
 			app.BottomRow.SetFilePanels(app.AlphaPanel, app.BetaPanel)
 		case app.BetaPanel.GraphicElement():
+			app.BetaPanel.SetActive(true, app.theme)
+			app.AlphaPanel.SetActive(false, app.theme)
 			app.activeFilePanel = app.BetaPanel
 			app.BottomRow.SetFilePanels(app.BetaPanel, app.AlphaPanel)
 		}

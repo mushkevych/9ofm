@@ -89,6 +89,7 @@ func (app *Application) addNamespaceHeader() {
 	}
 	for _, button := range []*tview.Button{explorer.header, explorer.headerRoot} {
 		button.SetSelectedFunc(open)
+		app.theme.StyleButton(button)
 		app.flexLayout.AddItem(button, 1, 0, false)
 	}
 	app.closeNamespace = func() {

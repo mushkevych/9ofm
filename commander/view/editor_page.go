@@ -12,6 +12,7 @@ import (
 type EditorPage struct {
 	*tview.Box
 	viewport                                                                    *editorViewport
+	theme                                                                       Theme
 	title                                                                       string
 	status                                                                      string
 	query                                                                       string
@@ -37,6 +38,7 @@ func NewFileViewer(path, text string, search func(string, func(string)), exit fu
 	page.searchButton.SetSelectedFunc(page.openSearch)
 	page.nextButton.SetSelectedFunc(func() { page.find(true) })
 	page.prevButton.SetSelectedFunc(func() { page.find(false) })
+	page.SetTheme(page.theme)
 	return page
 }
 
@@ -49,6 +51,7 @@ func NewFileEditor(path, text string, search func(string, func(string)), replace
 	page.replace = replace
 	page.replaceButton = tview.NewButton("F4: REPLACE")
 	page.replaceButton.SetSelectedFunc(page.openReplace)
+	page.theme.StyleButton(page.replaceButton)
 	return page, nil
 }
 
@@ -60,12 +63,14 @@ func (p *EditorPage) SetSaveAction(save func(), unavailable error) {
 	}
 	p.saveButton = tview.NewButton("F2: SAVE")
 	p.saveButton.SetSelectedFunc(save)
+	p.theme.StyleButton(p.saveButton)
 }
 
 func (p *EditorPage) SetGoToAction(prompt func(int, func(string))) {
 	p.gotoLine = prompt
 	p.gotoButton = tview.NewButton("F5: GOTO")
 	p.gotoButton.SetSelectedFunc(p.openGoTo)
+	p.theme.StyleButton(p.gotoButton)
 }
 
 func (p *EditorPage) openGoTo() {
@@ -119,6 +124,7 @@ func newEditorPage(title, path, text string, exit func()) *EditorPage {
 		exitButton: tview.NewButton("F10: EXIT"),
 	}
 	page.exitButton.SetSelectedFunc(exit)
+	page.SetTheme(Graphite(16))
 	page.viewport.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if !event.Pressed() {
 			return nil
@@ -313,4 +319,11 @@ func (p *EditorPage) footerOptions() []*tview.Button {
 		buttons = append(buttons, p.gotoButton)
 	}
 	return append(buttons, p.nextButton, p.prevButton)
+}
+
+func (p *EditorPage) SetTheme(theme Theme) {
+	p.theme = theme
+	for _, button := range p.footerButtons() {
+		theme.StyleButton(button)
+	}
 }

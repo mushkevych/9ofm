@@ -13,15 +13,9 @@ import (
 
 type ViewOptionChangeListener func() error
 
-var diffTypeColor = map[model.DiffType]tcell.Color{
-	model.Added:      tcell.ColorGreen,
-	model.Removed:    tcell.ColorRed,
-	model.Modified:   tcell.ColorYellow,
-	model.Unmodified: tcell.ColorWhite,
-}
-
 // FilePanelController displays a directory within the active filesystem session.
 type FilePanelController struct {
+	theme              view.Theme
 	name               string
 	table              *tview.Table
 	filesystem         model.FilesystemSession
@@ -32,8 +26,12 @@ type FilePanelController struct {
 	listeners   []ViewOptionChangeListener
 }
 
-func NewFilePanelController(name string) *FilePanelController {
-	controller := &FilePanelController{name: name}
+func NewFilePanelController(name string, themes ...view.Theme) *FilePanelController {
+	theme := view.Graphite(16)
+	if len(themes) > 0 {
+		theme = themes[0]
+	}
+	controller := &FilePanelController{name: name, theme: theme}
 
 	table := tview.NewTable()
 	table.SetBorders(false)
@@ -188,7 +186,7 @@ func (c *FilePanelController) renderTable() {
 	headerColumns := []string{"Permission", "UID:GID", "Size", "Name"}
 	for idx, columnName := range headerColumns {
 		tableCell := tview.NewTableCell(columnName)
-		tableCell.SetTextColor(tcell.ColorYellow)
+		tableCell.SetTextColor(c.theme.ColumnHeader.GetForeground())
 		tableCell.SetAlign(tview.AlignCenter)
 		table.SetCell(0, idx, tableCell)
 	}
@@ -198,10 +196,18 @@ func (c *FilePanelController) renderTable() {
 	for idxRow, row := range rows {
 		for idxCol, col := range row {
 			fileNode := fileNodes[idxRow]
-			cellTextColor := diffTypeColor[fileNode.Data.DiffType]
+			style := c.theme.Content
+			switch fileNode.Data.DiffType {
+			case model.Added:
+				style = c.theme.Success
+			case model.Removed:
+				style = c.theme.Error
+			case model.Modified:
+				style = c.theme.Warning
+			}
 
 			tableCell := tview.NewTableCell(col)
-			tableCell.SetTextColor(cellTextColor)
+			tableCell.SetTextColor(style.GetForeground())
 			tableCell.SetAlign(tview.AlignLeft)
 			tableCell.SetReference(fileNode)
 
@@ -286,4 +292,12 @@ func (c *FilePanelController) SetVisible(visible bool) error {
 
 func (c *FilePanelController) GraphicElement() GraphicElement {
 	return c.table
+}
+
+func (c *FilePanelController) SetActive(active bool, theme view.Theme) {
+	style := theme.InactiveSelection
+	if active {
+		style = theme.ActiveSelection
+	}
+	c.table.SetSelectedStyle(style.GetForeground(), style.GetBackground(), style.GetAttributes())
 }

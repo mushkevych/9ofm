@@ -30,6 +30,7 @@ func (app *Application) openEditorPreview() {
 		app.pages.RemovePage(editorPreviewPage)
 		app.tviewApp.SetFocus(previousFocus)
 	})
+	page.SetTheme(app.theme)
 	app.pages.AddAndSwitchToPage(editorPreviewPage, page, true)
 	app.tviewApp.SetFocus(page)
 }
@@ -144,6 +145,7 @@ func (app *Application) openSelectedText(editing bool) {
 	page.SetGoToAction(func(line int, submit func(string)) {
 		app.showEditorGoTo(line, submit, page)
 	})
+	page.SetTheme(app.theme)
 	app.pages.AddAndSwitchToPage(pageName, page, true)
 	app.tviewApp.SetFocus(page)
 }
