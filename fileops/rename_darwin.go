@@ -1,4 +1,4 @@
-package model
+package fileops
 
 import (
 	"os"
@@ -7,7 +7,7 @@ import (
 )
 
 func renameNoReplace(source, destination string) error {
-	if err := unix.Renameat2(unix.AT_FDCWD, source, unix.AT_FDCWD, destination, unix.RENAME_NOREPLACE); err != nil {
+	if err := unix.RenamexNp(source, destination, unix.RENAME_EXCL); err != nil {
 		return &os.LinkError{Op: "rename", Old: source, New: destination, Err: err}
 	}
 	return nil

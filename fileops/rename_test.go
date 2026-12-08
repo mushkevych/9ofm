@@ -1,6 +1,7 @@
-package model
+package fileops
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -23,24 +24,26 @@ func TestRenamePathPreservesEntries(t *testing.T) {
 		}
 	}
 
-	if err := RenamePath(source, root+"/./source"); err != nil {
+	if err := renamePath(source, root+"/./source"); err != nil {
 		t.Fatal(err)
 	}
 	check(source, "source data")
-	if err := RenamePath(source, occupied); err == nil {
-		t.Fatal("rename replaced an existing destination")
+	var opErr *OperationError
+	if err := renamePath(source, occupied); !errors.Is(err, os.ErrExist) ||
+		!errors.As(err, &opErr) || opErr.Kind != Collision {
+		t.Fatalf("rename collision = %v", err)
 	}
 	check(source, "source data")
 	check(occupied, "destination data")
 
 	missingParent := filepath.Join(root, "missing", "entry")
-	if err := RenamePath(source, missingParent); err == nil {
+	if err := renamePath(source, missingParent); err == nil {
 		t.Fatal("rename succeeded with an unavailable destination")
 	}
 	check(source, "source data")
 
 	renamed := filepath.Join(root, "renamed")
-	if err := RenamePath(source, renamed); err != nil {
+	if err := renamePath(source, renamed); err != nil {
 		t.Fatal(err)
 	}
 	check(renamed, "source data")
@@ -53,9 +56,9 @@ func TestRenamePathPreservesEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(subdir, "renamed")
-	err := RenamePath(renamed, target)
+	err := renamePath(renamed, target)
 	if runtime.GOOS == "plan9" {
-		if !errors.Is(err, errors.ErrUnsupported) {
+		if !errors.Is(err, errors.ErrUnsupported) || !errors.As(err, &opErr) || opErr.Kind != Unsupported {
 			t.Fatalf("cross-directory move = %v, want unsupported", err)
 		}
 		check(renamed, "source data")
@@ -71,4 +74,13 @@ func TestRenamePathPreservesEntries(t *testing.T) {
 	if _, err := os.Lstat(renamed); !os.IsNotExist(err) {
 		t.Fatalf("old source survived move: %v", err)
 	}
+}
+
+func renamePath(from, to string) error {
+	info, err := os.Lstat(from)
+	if err != nil {
+		return err
+	}
+	_, err = Rename(context.Background(), Request{from, to, info})
+	return err
 }

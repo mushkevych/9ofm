@@ -1,6 +1,6 @@
 //go:build !plan9 && !darwin && !linux
 
-package model
+package fileops
 
 import (
 	"errors"

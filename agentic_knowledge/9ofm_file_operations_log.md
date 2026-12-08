@@ -43,3 +43,16 @@ Updated controller and file-tree view comments to describe their current behavio
 - macOS ARM64 `go test ./...` and `make test-static-analysis` passed. `make test` reported 76.3% host statement coverage across the module, and the HTML option generated `.cover/cover.html`.
 - `make build` passed for the default macOS ARM64 target and explicit Plan 9 AMD64 and Linux AMD64 targets. `go version -m` confirmed that each binary's target matched its output directory. The full Plan 9 AMD64 package cross-build and all four documented test-binary cross-compiles passed.
 - The commander, model, publisher, and registry suites passed on 9front AMD64 in QEMU using the documented test flags. No new interactive terminal smoke run was performed.
+
+## Increment 6 — Extract a dedicated fileops package
+
+The controller delegates Rename, Copy, and Move to `fileops` with captured absolute paths and the expected source identity. It still owns path resolution, filesystem-context authorization, dialogs, and pane refresh. Operations run on the UI event loop, which serializes them with namespace installation and teardown of the active attachment.
+
+The package retains Plan 9 name-only `wstat`, Linux and macOS exclusive rename, exclusive Copy, and identity-aware cleanup. Copy and pane loading share the union-directory reader. Operation errors preserve the underlying error and identify its phase and paths. Copy accepts cooperative cancellation and reports paths that may retain incomplete artifacts. Identity checks narrow the race window, and external namespace or file changes can still occur between checks and syscalls. Plan 9 cross-directory Move remains refused. Replace and UI cancellation are deferred to later increments.
+
+- macOS ARM64 `go test ./...`, `make test-static-analysis`, and `make test` passed. Host module statement coverage was 76.3%.
+- Plan 9 AMD64 and Linux AMD64 package cross-builds passed. Linux was validated by cross-build.
+- On 9front AMD64 in QEMU, the fileops, model, commander, publisher, and registry test binaries passed. Coverage includes native rename and collision reporting, refused cross-directory relocation, copy through binds and unions, cleanup preserving foreign entries, injected rename failures, and cancellation during a partial transfer. The commander suite exercised pane routing, confirmation, and attached-export guards using a mock terminal. No new interactive terminal smoke test was run.
+- The README's native test procedure now includes `go test -c` for `./fileops` and runs `fileops.test` in the guest.
+
+Commit subject: `Extract exclusive file operations into fileops`.

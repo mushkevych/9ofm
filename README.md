@@ -140,18 +140,20 @@ Cross-compile the native test binaries on the host.
 mkdir -p bin/plan9/amd64
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/commander.test ./commander
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/model.test ./commander/model
+GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/fileops.test ./fileops
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/export.test ./cmd/9ofm-export
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/registry.test ./internal/exportregistry
 ```
 
-Transfer the four binaries to a disposable directory on 9front AMD64.
+Transfer the five binaries to a disposable directory on 9front AMD64.
 Run them there from `rc` so the namespace tests exercise native mounts,
 export helpers, and filesystem semantics.
 
 ```rc
-chmod +x commander.test model.test export.test registry.test
+chmod +x commander.test model.test fileops.test export.test registry.test
 ./commander.test -test.v -test.timeout 90s
 ./model.test -test.v -test.timeout 90s
+./fileops.test -test.v -test.timeout 90s
 ./export.test -test.v -test.timeout 90s
 ./registry.test -test.v -test.timeout 90s
 ```

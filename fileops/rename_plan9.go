@@ -1,4 +1,4 @@
-package model
+package fileops
 
 import (
 	"errors"

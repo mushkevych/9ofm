@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,7 +9,7 @@ import (
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
-	"github.com/mushkevych/9ofm/commander/model"
+	"github.com/mushkevych/9ofm/fileops"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -183,11 +184,15 @@ func (c *FxxController) captureFileOperation(selectEntry bool) (fileOperation, e
 	}, nil
 }
 
-func (op fileOperation) validate() error {
+func (op fileOperation) validateContext() error {
 	if op.source.ReadOnly() || op.target.ReadOnly() ||
 		op.source.filesystemRevision != op.sourceRevision || op.target.filesystemRevision != op.targetRevision {
 		return fmt.Errorf("the filesystem context changed while confirming the operation")
 	}
+	return nil
+}
+
+func (op fileOperation) validateLocalSource() error {
 	current, err := op.stat(op.path)
 	if err != nil {
 		return fmt.Errorf("recheck operation source: %w", err)
@@ -206,7 +211,9 @@ func (c *FxxController) confirmFileOperation(formID string, modal *tview.Modal, 
 		if label != "OK" {
 			return
 		}
-		err := op.validate()
+		// Run synchronously on the UI loop. Namespace installation and
+		// export release run on that loop or after it exits.
+		err := op.validateContext()
 		if err == nil {
 			err = apply()
 		}
@@ -232,6 +239,10 @@ func operationDestination(directory, value string) (string, error) {
 	return filepath.Join(directory, value), nil
 }
 
+func (op fileOperation) request(destination string) fileops.Request {
+	return fileops.Request{Source: op.path, Destination: destination, ExpectedSource: op.info}
+}
+
 func (op fileOperation) refreshAffected() error {
 	return errors.Join(op.source.Refresh(), op.target.Refresh())
 }
@@ -254,10 +265,8 @@ func (c *FxxController) F2() error {
 		if err != nil {
 			return err
 		}
-		if target == op.path {
-			return nil
-		}
-		if err := model.RenamePath(op.path, target); err != nil {
+		result, err := fileops.Rename(context.Background(), op.request(target))
+		if err != nil || !result.Changed {
 			return err
 		}
 		return op.refreshAffected()
@@ -266,14 +275,14 @@ func (c *FxxController) F2() error {
 }
 
 func (c *FxxController) F5() error {
-	return c.sendFileOperation("formCopy", "Copy", model.CopyPath)
+	return c.sendFileOperation("formCopy", "Copy", fileops.Copy)
 }
 
 func (c *FxxController) F6() error {
-	return c.sendFileOperation("formMove", "Move", model.RenamePath)
+	return c.sendFileOperation("formMove", "Move", fileops.Move)
 }
 
-func (c *FxxController) sendFileOperation(formID, action string, apply func(string, string) error) error {
+func (c *FxxController) sendFileOperation(formID, action string, apply func(context.Context, fileops.Request) (fileops.Result, error)) error {
 	op, err := c.captureFileOperation(true)
 	if err != nil {
 		return err
@@ -292,7 +301,7 @@ func (c *FxxController) sendFileOperation(formID, action string, apply func(stri
 		if err != nil {
 			return err
 		}
-		if err := apply(op.path, target); err != nil {
+		if _, err := apply(context.Background(), op.request(target)); err != nil {
 			return err
 		}
 		return op.refreshAffected()
@@ -312,6 +321,9 @@ func (c *FxxController) F7() error {
 	modal.SetTitleAlign(tview.AlignCenter)
 	modal.GetForm().AddInputField(label, "", 20, nil, nil)
 	c.confirmFileOperation("formMkdir", modal, op, func() error {
+		if err := op.validateLocalSource(); err != nil {
+			return err
+		}
 		name := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField).GetText()
 		target := op.path + string(os.PathSeparator) + name
 		if err := os.Mkdir(target, 0755); err != nil {
@@ -334,6 +346,9 @@ func (c *FxxController) F8() error {
 	modal.SetTitleAlign(tview.AlignCenter)
 	modal.GetForm().AddInputField(label, op.path, 20, ignoreInput, nil)
 	c.confirmFileOperation("formRmdir", modal, op, func() error {
+		if err := op.validateLocalSource(); err != nil {
+			return err
+		}
 		if err := os.Remove(op.path); err != nil {
 			return err
 		}
