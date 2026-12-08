@@ -22,7 +22,7 @@ type FxxController struct {
 	pages             *tview.Pages
 	name              string
 	graphicElement    GraphicElement
-	actions           map[tcell.Key]func() error
+	bar               *view.ActionBar
 	modalPage         string
 	restoreFocus      tview.Primitive
 	operationWorkers  bool
@@ -38,40 +38,33 @@ type FxxController struct {
 
 func NewFxxController(app *tview.Application, pages *tview.Pages) *FxxController {
 	c := &FxxController{tviewApp: app, pages: pages, name: "bottom_row"}
-	theme := view.ThemeFor(app)
-	flex := tview.NewFlex()
-	c.actions = make(map[tcell.Key]func() error)
+	var actions []view.Action
 	for _, action := range []struct {
-		key   tcell.Key
-		label string
-		run   func() error
+		key          tcell.Key
+		label, short string
+		run          func() error
 	}{
-		{tcell.KeyF2, "F2: RENAME", c.F2},
-		{tcell.KeyF3, "F3: VIEW", c.viewFile},
-		{tcell.KeyF4, "F4: EDIT", c.editFile},
-		{tcell.KeyF5, "F5: COPY", c.F5},
-		{tcell.KeyF6, "F6: MOVE", c.F6},
-		{tcell.KeyF7, "F7: MKDIR", c.F7},
-		{tcell.KeyF8, "F8: RM", c.F8},
-		{tcell.KeyF9, "F9: OFF", nil},
-		{tcell.KeyF10, "F10: EXIT", c.F10},
+		{tcell.KeyF2, "F2 Rename", "F2 Ren", c.F2},
+		{tcell.KeyF3, "F3 View", "F3 View", c.viewFile},
+		{tcell.KeyF4, "F4 Edit", "F4 Edit", c.editFile},
+		{tcell.KeyF5, "F5 Copy", "F5 Copy", c.F5},
+		{tcell.KeyF6, "F6 Move", "F6 Move", c.F6},
+		{tcell.KeyF7, "F7 Mkdir", "F7 Mk", c.F7},
+		{tcell.KeyF8, "F8 RM", "F8 RM", c.F8},
+		{tcell.KeyF10, "F10 Exit", "Exit", c.F10},
 	} {
-		if action.run == nil {
-			label := tview.NewTextView()
-			label.SetText(action.label)
-			label.SetTextAlign(tview.AlignCenter)
-			label.SetTextColor(theme.DisabledAction.GetForeground())
-			label.SetBackgroundColor(theme.DisabledAction.GetBackground())
-			flex.AddItem(label, 0, 1, false)
-			continue
-		}
-		c.actions[action.key] = action.run
-		button := tview.NewButton(action.label)
-		theme.StyleButton(button)
-		button.SetSelectedFunc(func() { c.HandleKey(action.key) })
-		flex.AddItem(button, 0, 1, false)
+		actions = append(actions, view.Action{
+			Key: action.key, Label: action.label, ShortLabel: action.short,
+			Enabled: func() bool { return !c.BlocksContextChanges() && c.modalPage == "" },
+			Run: func() {
+				if err := action.run(); err != nil {
+					c.showError(err, c.paneFocus())
+				}
+			},
+		})
 	}
-	c.graphicElement = flex
+	c.bar = view.NewActionBar(view.ThemeFor(app), actions...)
+	c.graphicElement = c.bar
 	return c
 }
 
@@ -114,14 +107,7 @@ func (c *FxxController) HandleKey(key tcell.Key) bool {
 			return key >= tcell.KeyF1 && key <= tcell.KeyF12
 		}
 	}
-	run := c.actions[key]
-	if run == nil {
-		return false
-	}
-	if err := run(); err != nil {
-		c.showError(err, c.paneFocus())
-	}
-	return true
+	return c.bar.HandleKey(key)
 }
 
 func (c *FxxController) SetFileActions(view, edit func()) {

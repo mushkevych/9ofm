@@ -13,6 +13,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/gdamore/tcell/v3/vt"
 	"github.com/mushkevych/9ofm/commander/model"
+	"github.com/mushkevych/9ofm/commander/view"
 )
 
 func operationFixture(t *testing.T) (*Application, string, string) {
@@ -413,8 +414,12 @@ func TestFooterShortcutsAndClicksShareActions(t *testing.T) {
 				if method == "keyboard" {
 					fileOperationKey(app, tcell.KeyF2+tcell.Key(i))
 				} else {
-					x, y, w, _ := app.BottomRow.GraphicElement().GetRect()
-					clickFileOperation(app, x+(2*i+1)*w/18, y)
+					x, y, w, _ := app.BottomRow.GraphicElement().(*view.ActionBar).ActionRect(tcell.KeyF2 + tcell.Key(i))
+					if w > 0 {
+						clickFileOperation(app, x+w/2, y)
+					} else if i != 7 {
+						t.Fatalf("missing F%d slot", i+2)
+					}
 				}
 				if front, _ := app.pages.GetFrontPage(); front != name {
 					t.Fatalf("F%d opened %q, want %q", i+2, front, name)
@@ -484,8 +489,8 @@ func TestInvalidFileOperationShowsErrorForKeyAndClick(t *testing.T) {
 		if method == "keyboard" {
 			fileOperationKey(app, tcell.KeyF8)
 		} else {
-			x, y, w, _ := app.BottomRow.GraphicElement().GetRect()
-			clickFileOperation(app, x+13*w/18, y)
+			x, y, w, _ := app.BottomRow.GraphicElement().(*view.ActionBar).ActionRect(tcell.KeyF8)
+			clickFileOperation(app, x+w/2, y)
 		}
 		if name, _ := app.pages.GetFrontPage(); name != "fileOperationError" {
 			t.Fatalf("%s did not open the file error dialog: %q", method, name)

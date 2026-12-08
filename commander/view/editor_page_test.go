@@ -60,7 +60,7 @@ func TestEditorPageViewportAndFooter(t *testing.T) {
 	if got := row(2, 3, 20); got != "fourth line" {
 		t.Fatalf("scrolled viewport = %q", got)
 	}
-	if got := row(2, 6, 9); got != "F10: EXIT" {
+	if got := row(2, 6, 20); got != "F10 Exit" {
 		t.Fatalf("footer after scrolling = %q", got)
 	}
 	if got := row(2, 7, 1); got != "#" {
@@ -69,7 +69,7 @@ func TestEditorPageViewportAndFooter(t *testing.T) {
 
 	page.SetRect(2, 2, 4, 2)
 	page.Draw(screen)
-	if got := row(2, 3, 4); got != "EXIT" {
+	if got := row(2, 3, 4); got != "Exit" {
 		t.Fatalf("narrow footer = %q", got)
 	}
 	page.SetRect(2, 2, 1, 1)
@@ -120,8 +120,9 @@ func TestFileViewerSearchAndReadOnlyInput(t *testing.T) {
 	checkLine(2)
 
 	// Click visible Search, Next, and Previous buttons.
-	for i, button := range []*tview.Button{viewer.searchButton, viewer.nextButton, viewer.prevButton} {
-		x, y, _, _ := button.GetRect()
+	for i, slot := range viewer.bar.slots[:3] {
+		x := slot.x
+		_, y, _, _ := viewer.bar.GetRect()
 		event := tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone)
 		if consumed, _ := viewer.MouseHandler()(tview.MouseLeftClick, event, focus); !consumed {
 			t.Fatalf("footer button %d did not handle the click", i)
@@ -194,7 +195,7 @@ func TestFileSyntaxAndGoToLine(t *testing.T) {
 		t.Fatalf("F5 cursor line = %d, top = %d", got+1, page.viewport.view.Topline)
 	}
 	input = "2"
-	x, y, _, _ := page.gotoButton.GetRect()
+	x, y, _, _ := page.bar.ActionRect(tcell.KeyF5)
 	event := tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone)
 	if consumed, _ := page.MouseHandler()(tview.MouseLeftClick, event, focus); !consumed || page.viewport.view.Cursor.Y != 1 {
 		t.Fatal("GOTO click did not jump to line 2")
