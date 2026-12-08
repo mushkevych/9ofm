@@ -326,3 +326,29 @@ func assertNoMoveStage(t *testing.T, r Request) {
 		}
 	}
 }
+
+func TestMoveProgressCancellationAtPhaseBoundary(t *testing.T) {
+	for _, phase := range []Phase{PhaseCopy, PhaseVerify, PhasePublish, PhaseRemove} {
+		t.Run(string(phase), func(t *testing.T) {
+			r := stagedFixture(t, []byte("original"))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ctx = WithProgress(ctx, func(p Progress) {
+				if p.Phase == phase {
+					cancel()
+				}
+			})
+			result, err := moveWith(ctx, r, stagedPrimitives(r))
+			if !errors.Is(err, context.Canceled) || result.Published != (phase == PhaseRemove) {
+				t.Fatalf("move = %+v, %v", result, err)
+			}
+			assertMoveData(t, r.Source, []byte("original"))
+			if result.Published {
+				assertMoveData(t, r.Destination, []byte("original"))
+			} else if !absent(r.Destination) {
+				t.Fatal("destination exists before publication")
+			}
+			assertNoMoveStage(t, r)
+		})
+	}
+}

@@ -98,6 +98,10 @@ func (x *replacement) run(ctx context.Context) (Result, error) {
 		if err := errors.Join(x.journal.append("before-backup", backupPath), x.checkBeforeBackup(ctx)); err != nil {
 			return x.beforeBackupFailure(err)
 		}
+		emitProgress(ctx, Progress{Phase: PhaseBackup})
+		if err := ctx.Err(); err != nil {
+			return x.beforeBackupFailure(err)
+		}
 		err := x.ops.rename(x.old.path, backupPath)
 		if err != nil {
 			if x.old.check() == nil && errors.Is(err, fs.ErrExist) && x.backup.check() != nil {
@@ -127,14 +131,18 @@ func (x *replacement) publish(ctx context.Context) (Result, error) {
 	if err := errors.Join(x.journal.append("before-publish", r.Destination), x.backup.check(),
 		x.incoming.parent.check(), verifySnapshot(x.incoming.path, x.incoming.info), x.from.check(),
 		verifySnapshot(r.Source, r.ExpectedSource), ctx.Err()); err != nil {
-		return x.restore(result, err)
+		return x.restore(ctx, result, err)
 	}
 	// Both names refer to the same physical parent for the native fast path.
 	target := filepath.Join(x.incoming.parent.path, filepath.Base(r.Destination))
 	published := &copyArtifact{path: r.Destination, info: x.incoming.info, parent: x.to}
+	emitProgress(ctx, Progress{Phase: PhasePublish})
+	if err := ctx.Err(); err != nil {
+		return x.restore(ctx, result, err)
+	}
 	if err := x.ops.rename(x.incoming.path, target); err != nil {
 		if x.incoming.check() == nil && absent(r.Destination) {
-			return x.restore(result, err)
+			return x.restore(ctx, result, err)
 		}
 		if published.check() == nil {
 			result.Published = true
@@ -165,6 +173,10 @@ func (x *replacement) publish(ctx context.Context) (Result, error) {
 			verifySnapshot(r.Source, r.ExpectedSource), ctx.Err()); err != nil {
 			return x.recoveryFailure(PhaseRemove, result, err)
 		}
+		emitProgress(ctx, Progress{Phase: PhaseRemove})
+		if err := ctx.Err(); err != nil {
+			return x.recoveryFailure(PhaseRemove, result, err)
+		}
 		if err := x.ops.remove(r.Source); err != nil {
 			return x.recoveryFailure(PhaseRemove, result, err)
 		}
@@ -176,6 +188,7 @@ func (x *replacement) publish(ctx context.Context) (Result, error) {
 		x.to.check(), verifySnapshot(published.path, info), x.backup.check()); err != nil {
 		return x.cleanupWarning(result, err)
 	}
+	emitProgress(ctx, Progress{Phase: PhaseCleanup})
 	if err := x.ops.remove(x.backup.path); err != nil {
 		return x.cleanupWarning(result, err)
 	}
@@ -185,10 +198,11 @@ func (x *replacement) publish(ctx context.Context) (Result, error) {
 	return x.finishJournal(result, nil)
 }
 
-func (x *replacement) restore(result Result, cause error) (Result, error) {
+func (x *replacement) restore(ctx context.Context, result Result, cause error) (Result, error) {
 	if err := errors.Join(x.journal.append("before-restore", x.old.path), x.backup.check()); err != nil {
 		return x.recoveryFailure(PhaseRestore, result, errors.Join(cause, err))
 	}
+	emitProgress(ctx, Progress{Phase: PhaseRestore})
 	if err := x.ops.rename(x.backup.path, x.old.path); err != nil {
 		return x.recoveryFailure(PhaseRestore, result, errors.Join(cause, err))
 	}

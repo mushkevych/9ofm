@@ -84,7 +84,7 @@ func Run() error {
 		return err
 	}
 
-	if err := tviewApp.Run(); err != nil {
+	if err := application.Run(); err != nil {
 		log.Error("main loop error: ", err)
 		return err
 	}

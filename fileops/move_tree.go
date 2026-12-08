@@ -51,6 +51,10 @@ func moveTree(ctx context.Context, r Request, from, to *copyArtifact, ops movePr
 	}
 
 	stagePath := root.path
+	emitProgress(ctx, Progress{Phase: PhasePublish})
+	if err := ctx.Err(); err != nil {
+		return cleanTree(r, created, PhasePublish, err)
+	}
 	if err := ops.rename(stagePath, r.Destination); err != nil {
 		if root.check() == nil {
 			return cleanTree(r, created, PhasePublish, err)
@@ -127,7 +131,7 @@ func (t *treeMove) eligible(path string, info, parent os.FileInfo) error {
 func (t *treeMove) copyFile(ctx context.Context, created *copyArtifacts, source, target string, info os.FileInfo, parent *copyArtifact) error {
 	r := Request{source, target, info}
 	file, _, err := prepareFile(ctx, r, t.ops, func(input io.Reader) (*copyArtifact, int64, error) {
-		return created.copyFile(ctx, input, target, 0600, parent)
+		return created.copyFile(ctx, input, target, 0600, info.Size(), parent)
 	})
 	if err == nil {
 		t.add(source, file.source, file.stage)
@@ -167,7 +171,8 @@ func (t *treeMove) verify(ctx context.Context, destination bool) error {
 		}
 		children[parent][filepath.Base(path)] = info
 	}
-	for _, e := range t.entries {
+	for i, e := range t.entries {
+		emitProgress(ctx, Progress{Phase: PhaseVerify, Files: i, TotalFiles: len(t.entries)})
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -211,6 +216,7 @@ func (t *treeMove) removeSource(ctx context.Context, r Request, from *copyArtifa
 	}
 	for i := len(t.entries) - 1; i >= 0; i-- {
 		e := t.entries[i]
+		emitProgress(ctx, Progress{Phase: PhaseRemove, Files: len(result.Removed), TotalFiles: len(t.entries)})
 		err := errors.Join(ctx.Err(), sourceDirs[filepath.Dir(e.source)].check(),
 			e.target.check(), verifySnapshot(e.target.path, e.target.info))
 		if err == nil {

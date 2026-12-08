@@ -75,6 +75,9 @@ func buildControllers(tviewApp *tview.Application, alphaRoot, betaRoot string) (
 }
 
 func (app *Application) switchFilesystem(filesystem model.FilesystemSession, alphaRoot, betaRoot string) error {
+	if app.BottomRow.BlocksContextChanges() {
+		return fmt.Errorf("a file operation is still running")
+	}
 	views, err := loadPaneViews(filesystem, alphaRoot, betaRoot)
 	if err != nil {
 		return err
@@ -109,7 +112,13 @@ func (app *Application) installFilesystem(filesystem model.FilesystemSession, vi
 	}
 }
 
+func (app *Application) Run() error {
+	app.BottomRow.EnableOperationWorkers()
+	return app.tviewApp.Run()
+}
+
 func (app *Application) Close() {
+	app.BottomRow.StopOperations()
 	if app.editorFile != nil {
 		if err := app.editorFile.Close(); err != nil {
 			log.WithError(err).Error("close editor directory")
@@ -177,6 +186,12 @@ func (app *Application) Render() error {
 func (app *Application) registerGlobalKeymaps() error {
 	app.tviewApp.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		name, _ := app.pages.GetFrontPage()
+		if app.BottomRow.BlocksContextChanges() {
+			if app.BottomRow.HandleKey(event.Key()) {
+				return nil
+			}
+			return event
+		}
 		if name == editorPreviewPage || name == fileViewerPage || name == fileEditorPage || name == viewerDialogPage {
 			if event.Key() == tcell.KeyCtrlC {
 				if name == fileEditorPage {
@@ -220,6 +235,9 @@ func (app *Application) registerGlobalKeymaps() error {
 
 // ToggleActiveFilePanel switches between the two file panels
 func (app *Application) ToggleActiveFilePanel() (err error) {
+	if app.BottomRow.BlocksContextChanges() {
+		return fmt.Errorf("a file operation is still running")
+	}
 	if app.activeFilePanel == app.AlphaPanel {
 		app.tviewApp.SetFocus(app.BetaPanel.GraphicElement())
 	} else {

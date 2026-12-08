@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
@@ -15,13 +17,17 @@ import (
 
 // FxxController dispatches footer actions and manages their dialogs.
 type FxxController struct {
-	tviewApp       *tview.Application
-	pages          *tview.Pages
-	name           string
-	graphicElement GraphicElement
-	actions        map[tcell.Key]func() error
-	modalPage      string
-	restoreFocus   tview.Primitive
+	tviewApp          *tview.Application
+	pages             *tview.Pages
+	name              string
+	graphicElement    GraphicElement
+	actions           map[tcell.Key]func() error
+	modalPage         string
+	restoreFocus      tview.Primitive
+	operationWorkers  bool
+	operationWork     atomic.Pointer[operationWork]
+	operationUpdateMu sync.Mutex
+	operationShutdown atomic.Bool
 
 	sourceFilePanel *FilePanelController
 	targetFilePanel *FilePanelController
@@ -81,6 +87,18 @@ func (c *FxxController) editFile() error {
 
 // HandleKey routes footer shortcuts and guards an open file-operation dialog.
 func (c *FxxController) HandleKey(key tcell.Key) bool {
+	if c.operationShutdown.Load() {
+		return true
+	}
+	if c.OperationActive() {
+		switch key {
+		case tcell.KeyEscape, tcell.KeyCtrlC:
+			c.cancelOperation()
+			return true
+		default:
+			return key >= tcell.KeyF1 && key <= tcell.KeyF12
+		}
+	}
 	if c.modalPage != "" {
 		switch key {
 		case tcell.KeyEscape:
@@ -223,8 +241,6 @@ func (c *FxxController) confirmFileOperation(formID string, modal *tview.Modal, 
 		default:
 			return
 		}
-		// Run synchronously on the UI loop. Namespace installation and
-		// export release run on that loop or after it exits.
 		err := op.validateContext()
 		if err == nil {
 			err = apply()
@@ -313,8 +329,10 @@ func (c *FxxController) sendFileOperation(formID, action string, apply func(cont
 		if err != nil {
 			return err
 		}
-		result, err := apply(context.Background(), op.request(target))
-		return op.refreshResult(result, err)
+		request := op.request(target)
+		return c.runOperation(action, target, op, func(ctx context.Context) (fileops.Result, error) {
+			return apply(ctx, request)
+		})
 	}
 	if formID == "formMove" {
 		c.confirmFileOperation(formID, modal, op, run, func() error {
@@ -328,13 +346,6 @@ func (c *FxxController) sendFileOperation(formID, action string, apply func(cont
 		c.confirmFileOperation(formID, modal, op, run)
 	}
 	return nil
-}
-
-func (op fileOperation) refreshResult(result fileops.Result, err error) error {
-	if err == nil || result.Changed || len(result.Retained) != 0 {
-		return errors.Join(err, op.refreshAffected())
-	}
-	return err
 }
 
 func (c *FxxController) confirmReplace(op fileOperation, target string) error {
@@ -358,10 +369,10 @@ func (c *FxxController) confirmReplace(op fileOperation, target string) error {
 			}
 			directory = filepath.Join(home, ".9ofm", "recovery")
 		}
-		result, err := fileops.Replace(context.Background(), fileops.ReplaceRequest{
-			Request: op.request(target), ExpectedDestination: info, JournalDirectory: directory,
+		request := fileops.ReplaceRequest{Request: op.request(target), ExpectedDestination: info, JournalDirectory: directory}
+		return c.runOperation("Replace", target, op, func(ctx context.Context) (fileops.Result, error) {
+			return fileops.Replace(ctx, request)
 		})
-		return op.refreshResult(result, err)
 	})
 	return nil
 }

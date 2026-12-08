@@ -69,6 +69,10 @@ func moveWith(ctx context.Context, r Request, ops movePrimitives) (Result, error
 		// native primitive requires a single spelling for the parent path.
 		target = filepath.Join(from.path, filepath.Base(target))
 	}
+	emitProgress(ctx, Progress{Phase: PhaseRename})
+	if err := ctx.Err(); err != nil {
+		return Result{}, r.failure(PhaseRename, err)
+	}
 	err = ops.rename(r.Source, target)
 	if err == nil {
 		return Result{Changed: true}, nil
@@ -132,15 +136,23 @@ func moveStaged(ctx context.Context, r Request, from, to *copyArtifact, ops move
 	created := copyArtifacts{transfer: ops.transfer}
 	prepared, phase, err := prepareMove(ctx, r, to, &created, ops)
 	if err != nil {
+		emitProgress(ctx, Progress{Phase: PhaseCleanup})
 		return created.failed(r, phase, err)
 	}
 	stage := prepared.stage
 	if err := errors.Join(from.check(), verifySnapshot(r.Source, prepared.source), stage.parent.check(), verifySnapshot(stage.path, stage.info), ctx.Err()); err != nil {
+		emitProgress(ctx, Progress{Phase: PhaseCleanup})
 		return created.failed(r, PhaseVerify, err)
 	}
 
+	emitProgress(ctx, Progress{Phase: PhasePublish})
+	if err := ctx.Err(); err != nil {
+		emitProgress(ctx, Progress{Phase: PhaseCleanup})
+		return created.failed(r, PhasePublish, err)
+	}
 	err = ops.rename(stage.path, r.Destination)
 	if err != nil {
+		emitProgress(ctx, Progress{Phase: PhaseCleanup})
 		return failedPublication(r, stage, created, err)
 	}
 	published := &copyArtifact{path: r.Destination, parent: to, info: stage.info}
@@ -154,6 +166,10 @@ func moveStaged(ctx context.Context, r Request, from, to *copyArtifact, ops move
 			"move incomplete; could not verify %q after publication; source %q was kept: %w", r.Destination, r.Source, err))
 	}
 	if err := errors.Join(to.check(), verifySnapshot(published.path, publishedInfo), from.check(), verifySnapshot(r.Source, prepared.source), ctx.Err()); err != nil {
+		return partial, incompleteMove(r, PhaseRemove, err)
+	}
+	emitProgress(ctx, Progress{Phase: PhaseRemove})
+	if err := ctx.Err(); err != nil {
 		return partial, incompleteMove(r, PhaseRemove, err)
 	}
 	if err := ops.remove(r.Source); err != nil {
@@ -170,7 +186,7 @@ type preparedMove struct {
 
 func prepareMove(ctx context.Context, r Request, parent *copyArtifact, created *copyArtifacts, ops movePrimitives) (preparedMove, Phase, error) {
 	return prepareFile(ctx, r, ops, func(input io.Reader) (*copyArtifact, int64, error) {
-		return createMoveStage(ctx, created, input, parent)
+		return createMoveStage(ctx, created, input, parent, r.ExpectedSource.Size())
 	})
 }
 
@@ -214,11 +230,11 @@ func prepareFile(ctx context.Context, r Request, ops movePrimitives, create func
 	return preparedMove{stage, before, sum}, "", nil
 }
 
-func createMoveStage(ctx context.Context, created *copyArtifacts, input io.Reader, parent *copyArtifact) (*copyArtifact, int64, error) {
+func createMoveStage(ctx context.Context, created *copyArtifacts, input io.Reader, parent *copyArtifact, size int64) (*copyArtifact, int64, error) {
 	for range 8 {
 		name := ".9ofm-move-" + rand.Text()
 		path := filepath.Join(parent.path, name)
-		stage, n, err := created.copyFile(ctx, input, path, 0600, parent)
+		stage, n, err := created.copyFile(ctx, input, path, 0600, size, parent)
 		if stage != nil || err == nil || len(created.uncertain) != 0 {
 			return stage, n, err
 		}
@@ -235,6 +251,7 @@ func createMoveStage(ctx context.Context, created *copyArtifacts, input io.Reade
 }
 
 func verifyStageContents(ctx context.Context, stage *copyArtifact, source os.FileInfo, digest []byte, setMetadata func(string, os.FileInfo) error) (os.FileInfo, error) {
+	emitProgress(ctx, Progress{Phase: PhaseVerify})
 	if err := errors.Join(stage.check(), ctx.Err()); err != nil {
 		return nil, err
 	}

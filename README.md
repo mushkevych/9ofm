@@ -99,8 +99,13 @@ trusted storage mounts and avoid editing either entry during the move.
 
 If 9ofm reports an incomplete move after publishing the copy, inspect both
 paths before retrying. The dialog reports any staging path that may need
-inspection. Use **Cancel** or `Esc` before confirming. Once confirmed, the
-transfer runs synchronously.
+inspection. Copy, Move, and Replace use a shared progress dialog after
+confirmation. Press **Cancel** or `Esc` to request cancellation. 9ofm
+finishes the current filesystem step before acting on the request. Cancel
+before publication preserves the source and cleans up owned staging
+entries. Cancel after publication can leave both paths, or a partially
+removed source for a tree move. Wait for the result before switching
+filesystem contexts or quitting.
 
 ### Moving directory trees
 
@@ -200,20 +205,22 @@ Cross-compile the native test binaries on the host.
 ```sh
 mkdir -p bin/plan9/amd64
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/commander.test ./commander
+GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/controller.test ./commander/controller
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/model.test ./commander/model
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/fileops.test ./fileops
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/export.test ./cmd/9ofm-export
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/registry.test ./internal/exportregistry
 ```
 
-Transfer the five binaries to a disposable directory on 9front AMD64.
+Transfer the six binaries to a disposable directory on 9front AMD64.
 Run them there from `rc` so the namespace tests exercise native mounts,
 export helpers, and filesystem semantics. The fileops tests start a disposable
 `/bin/ramfs` mount and unmount it after the move checks.
 
 ```rc
-chmod +x commander.test model.test fileops.test export.test registry.test
+chmod +x commander.test controller.test model.test fileops.test export.test registry.test
 ./commander.test -test.v -test.timeout 90s
+./controller.test -test.v -test.timeout 90s
 ./model.test -test.v -test.timeout 90s
 ./fileops.test -test.v -test.timeout 90s
 ./export.test -test.v -test.timeout 90s
@@ -225,3 +232,8 @@ Record host coverage and native test results separately in the
 Use disposable fixtures for file mutation tests. The mock-terminal tests
 exercise key and mouse dispatch. A serial or graphical terminal smoke test
 exercises the terminal's own input and restoration behavior.
+
+`fileops` owns filesystem primitives, verification, cleanup, and the
+replacement journal. The controller captures the selected paths and
+filesystem context, runs long operations on a worker, and applies progress
+and pane updates on the UI event loop.

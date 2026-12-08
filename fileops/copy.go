@@ -23,10 +23,12 @@ func copyWith(ctx context.Context, r Request, transfer func(io.Writer, io.Reader
 		return Result{}, r.failure(PhaseValidate, err)
 	}
 	created := copyArtifacts{transfer: transfer}
+	emitProgress(ctx, Progress{Phase: PhaseCopy})
 	err = created.copy(ctx, r.Source, r.Destination, r.ExpectedSource)
 	if err == nil {
 		return Result{Changed: true}, nil
 	}
+	emitProgress(ctx, Progress{Phase: PhaseCleanup})
 	return created.failed(r, PhaseCopy, err)
 }
 
@@ -70,6 +72,10 @@ func (created *copyArtifacts) copyTree(ctx context.Context, source, destination 
 		return err
 	}
 	if err := errors.Join(root.check(), ctx.Err()); err != nil {
+		return errors.Join(err, created.resetDirectories())
+	}
+	emitProgress(ctx, Progress{Phase: PhasePublish})
+	if err := ctx.Err(); err != nil {
 		return errors.Join(err, created.resetDirectories())
 	}
 	if err := renameNoReplace(root.path, destination); err != nil {
@@ -299,7 +305,7 @@ func (created *copyArtifacts) copyRegularFile(ctx context.Context, source, desti
 		return err
 	}
 	defer input.Close()
-	_, _, err = created.copyFile(ctx, input, destination, expected.Mode().Perm(), parent)
+	_, _, err = created.copyFile(ctx, input, destination, expected.Mode().Perm(), expected.Size(), parent)
 	return err
 }
 
@@ -315,7 +321,7 @@ func openCopySource(path string, expected os.FileInfo) (*os.File, os.FileInfo, e
 	return input, info, nil
 }
 
-func (created *copyArtifacts) copyFile(ctx context.Context, input io.Reader, destination string, mode os.FileMode, parent *copyArtifact) (*copyArtifact, int64, error) {
+func (created *copyArtifacts) copyFile(ctx context.Context, input io.Reader, destination string, mode os.FileMode, size int64, parent *copyArtifact) (*copyArtifact, int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
@@ -334,7 +340,9 @@ func (created *copyArtifacts) copyFile(ctx context.Context, input io.Reader, des
 		return nil, 0, errors.Join(fmt.Errorf("check created file %q: %w", destination, err), output.Close())
 	}
 	artifact := created.add(destination, info, parent)
-	n, err := created.transfer(output, canceledReader{ctx, input})
+	emitProgress(ctx, Progress{Phase: PhaseCopy, Total: size})
+	n, err := created.transfer(trackedTransfer(ctx, output, size), canceledReader{ctx, input})
+	emitProgress(ctx, Progress{Phase: PhaseCopy, Bytes: n, Total: size})
 	return artifact, n, errors.Join(err, output.Close())
 }
 

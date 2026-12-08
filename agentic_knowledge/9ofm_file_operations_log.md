@@ -89,3 +89,14 @@ Copy stages a directory under a unique sibling name and publishes it with exclus
 - The README documents directory eligibility and partial results. Mount guards and path identity checks narrow races with external processes. The operation does not provide snapshot consistency during concurrent changes.
 
 The commit subject is `Stage and verify recursive directory moves`.
+
+## Increment 10 — File-operation progress and cancellation
+
+Copy, Move, and Replace now run on a worker from the application event loop. The shared progress dialog reports phase, paths, bytes for the active file, and tree counts when available. It coalesces progress updates and keeps the dialog open while cancellation is pending. Competing commands and context changes are blocked until the worker completes. Shutdown cancels and waits for filesystem work before closing the namespace. Completion applies pane refresh, selection, and focus updates on the UI event loop.
+
+- macOS ARM64 `go test ./...`, `make test-static-analysis`, and `make test` passed. The controller and fileops race tests passed. Host module statement coverage was 77.0%. Plan 9 and Linux AMD64 cross-builds passed.
+- All six documented test binaries passed on 9front AMD64 in QEMU. Worker tests covered keyboard and focused-button cancellation, blocking F6 and F10 during a worker, and teardown while the worker finishes. Fileops tests covered cancellation at copy, verify, publish, and remove boundaries. Replace regressions exercised keyboard and mouse confirmation, a backup-name collision, and an unavailable recovery journal.
+- The 9front serial smoke run exercised F6 Move and Replace, confirmed destination contents, canceled a 128 MiB move before publication, verified the remaining source and absent destination, and used F10 to return to the shell. Rio, Drawterm, and graphical `vt` were unavailable in this serial setup. Terminal modifiers and power-loss recovery remain unverified.
+- The README describes the worker model, progress and cancellation behavior, and the additional controller test binary.
+
+The commit subject is `Run file operations with progress and cancellation`.

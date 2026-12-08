@@ -842,6 +842,10 @@ func (p *namespacePicker) showError(ctx context.Context, err error) {
 func (p *namespacePicker) update(ctx context.Context, apply func()) {
 	if ctx.Err() == nil {
 		p.explorer.app.tviewApp.QueueUpdateDraw(func() {
+			if p.explorer.app.BottomRow.BlocksContextChanges() {
+				p.stopLoad()
+				return
+			}
 			if ctx.Err() == nil {
 				apply()
 			}

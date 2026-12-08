@@ -556,12 +556,19 @@ func TestReplaceRequiresSeparateConfirmation(t *testing.T) {
 	if err := os.WriteFile(source, []byte("incoming"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	screen := operationScreen(t, app)
 	app.AlphaPanel.GraphicElement().(*tview.Table).Select(2, 0)
 	for _, confirm := range []bool{false, true} {
 		fileOperationKey(app, tcell.KeyF6)
 		form := operationModal(t, app)
 		form.GetFormItem(0).(*tview.InputField).SetText(target)
-		pressOperationButton(app, form.GetButton(2))
+		if confirm {
+			pressOperationButton(app, form.GetButton(2))
+		} else {
+			app.pages.Draw(screen)
+			x, y, w, _ := form.GetButton(2).GetRect()
+			clickFileOperation(app, x+w/2, y)
+		}
 		if page, _ := app.pages.GetFrontPage(); page != "formReplace" {
 			t.Fatalf("Replace opened %q", page)
 		}

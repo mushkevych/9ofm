@@ -131,3 +131,37 @@ func TestReplaceRefusesChangedConfirmation(t *testing.T) {
 	assertMoveData(t, r.Source, []byte("incoming"))
 	assertMoveData(t, r.Destination, []byte("changed length"))
 }
+
+func TestReplaceRetriesBackupNameCollision(t *testing.T) {
+	r := replacementFixture(t, false)
+	ops := movePrimitives{renameNoReplace, io.Copy, preserveMoveMetadata, os.Remove}
+	var collision string
+	ops.rename = func(from, to string) error {
+		if from == r.Destination && collision == "" {
+			collision = to
+			if err := os.WriteFile(to, []byte("foreign"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return renameNoReplace(from, to)
+	}
+	if result, err := replaceWith(context.Background(), r, ops); err != nil || !result.Published {
+		t.Fatalf("replace after backup collision = %+v, %v", result, err)
+	}
+	assertMoveData(t, collision, []byte("foreign"))
+	assertMoveData(t, r.Destination, []byte("incoming"))
+}
+
+func TestReplaceStopsWhenJournalCannotBeCreated(t *testing.T) {
+	r := replacementFixture(t, true)
+	if err := os.WriteFile(r.JournalDirectory, []byte("occupied recovery path"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Replace(context.Background(), r)
+	if err == nil || result.Changed || result.Published {
+		t.Fatalf("replace without journal = %+v, %v", result, err)
+	}
+	assertMoveData(t, r.Source, []byte("incoming"))
+	assertMoveData(t, r.Destination, []byte("original"))
+	assertNoMoveStage(t, r.Request)
+}
