@@ -1,7 +1,6 @@
 package fileops
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +9,7 @@ import (
 
 func renameNoReplace(source, destination string) error {
 	if filepath.Dir(source) != filepath.Dir(destination) {
-		return fmt.Errorf("moving between directories on Plan 9: %w", errors.ErrUnsupported)
+		return fmt.Errorf("moving between directories on Plan 9: %w", errNativeRelocation)
 	}
 	var dir syscall.Dir
 	dir.Null()

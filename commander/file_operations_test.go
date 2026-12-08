@@ -131,11 +131,6 @@ func TestFileOperationsRefuseDestinationCreatedDuringConfirmation(t *testing.T) 
 	for _, key := range []tcell.Key{tcell.KeyF2, tcell.KeyF5, tcell.KeyF6} {
 		t.Run(tcell.NewEventKey(key, "", tcell.ModNone).Name(), func(t *testing.T) {
 			app, left, right := operationFixture(t)
-			// Both panes show the same directory so Move reaches the collision
-			// check on Plan 9, where cross-directory Move is unsupported.
-			if err := app.switchFilesystem(model.NewLocalFilesystemSession(), right, right); err != nil {
-				t.Fatal(err)
-			}
 			screen := operationScreen(t, app)
 			pane := app.BetaPanel.GraphicElement().(*tview.Table)
 			app.tviewApp.SetFocus(pane)
@@ -143,7 +138,11 @@ func TestFileOperationsRefuseDestinationCreatedDuringConfirmation(t *testing.T) 
 			fileOperationKey(app, key)
 			form := operationModal(t, app)
 			form.GetFormItem(0).(*tview.InputField).SetText("occupied")
-			target := filepath.Join(right, "occupied")
+			directory := left
+			if key == tcell.KeyF2 {
+				directory = right
+			}
+			target := filepath.Join(directory, "occupied")
 			if err := os.WriteFile(target, []byte("late arrival"), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -496,5 +495,56 @@ func TestInvalidFileOperationShowsErrorForKeyAndClick(t *testing.T) {
 			t.Fatalf("%s did not show the invalid selection reason", method)
 		}
 		fileOperationKey(app, tcell.KeyEscape)
+	}
+}
+
+func TestMoveBetweenPanesAndCancelConfirmation(t *testing.T) {
+	app, left, right := operationFixture(t)
+	leftPane := app.AlphaPanel.GraphicElement().(*tview.Table)
+	rightPane := app.BetaPanel.GraphicElement().(*tview.Table)
+	for _, tc := range []struct {
+		source, target *tview.Table
+		from, to       string
+	}{
+		{leftPane, rightPane, filepath.Join(left, "left-entry"), filepath.Join(right, "left-entry")},
+		{rightPane, leftPane, filepath.Join(right, "right-entry"), filepath.Join(left, "right-entry")},
+	} {
+		app.tviewApp.SetFocus(tc.source)
+		for row := 2; row < tc.source.GetRowCount(); row++ {
+			if string(tc.source.GetCell(row, 3).Text) == filepath.Base(tc.from) {
+				tc.source.Select(row, 0)
+				break
+			}
+		}
+		fileOperationKey(app, tcell.KeyF6)
+		fileOperationKey(app, tcell.KeyEscape)
+		assertOperationFile(t, tc.from, "fixture")
+		if _, err := os.Lstat(tc.to); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("destination after canceled Move: %v", err)
+		}
+		fileOperationKey(app, tcell.KeyF6)
+		form := operationModal(t, app)
+		if got := form.GetFormItem(0).(*tview.InputField).GetText(); got != tc.to {
+			t.Fatalf("Move destination = %q, want %q", got, tc.to)
+		}
+		pressOperationButton(app, form.GetButton(0))
+		if page, _ := app.pages.GetFrontPage(); page != mainPage {
+			t.Fatalf("Move opened %q", page)
+		}
+		assertOperationFile(t, tc.to, "fixture")
+		if _, err := os.Lstat(tc.from); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("source after Move: %v", err)
+		}
+		for pane, present := range map[*tview.Table]bool{tc.source: false, tc.target: true} {
+			found := false
+			for row := 2; row < pane.GetRowCount(); row++ {
+				if string(pane.GetCell(row, 3).Text) == filepath.Base(tc.from) {
+					found = true
+				}
+			}
+			if found != present {
+				t.Fatalf("pane %q contains moved entry: %v, want %v", pane.GetTitle(), found, present)
+			}
+		}
 	}
 }

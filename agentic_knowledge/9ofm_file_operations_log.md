@@ -56,3 +56,16 @@ The package retains Plan 9 name-only `wstat`, Linux and macOS exclusive rename, 
 - The README's native test procedure now includes `go test -c` for `./fileops` and runs `fileops.test` in the guest.
 
 Commit subject: `Extract exclusive file operations into fileops`.
+
+## Increment 7 — Move regular files between directories
+
+Move retains native exclusive rename for entries that the filesystem can relocate. On 9front, different parent directories trigger a staged copy for eligible regular files. Linux and macOS try native rename and fall back on a cross-device error. A confirmed same-entry alias is a no-op, and distinct hard links are treated as occupied entries.
+
+The staged path shares Copy's exclusive creation, transfer, and identity-checked cleanup. It compares byte counts, length, SHA-256 digests, permissions, modification time, and available source change indicators. The 9front RAM filesystem advanced mtime during name-only `wstat`. Move restores mtime and rechecks the published bytes in that case before removing the source. A failed verification, cancellation, or removal error after publication preserves the destination and reports the incomplete move. The controller refreshes both panes when an operation leaves a published entry or possible staging artifacts.
+
+- macOS ARM64 `go test ./...`, host and Plan 9 `go vet` via `make test-static-analysis`, and `make test` passed. Host module statement coverage was 77.0%. Tests exercised an injected `EXDEV`, distinct hard links, and a case-insensitive alias.
+- Plan 9 and Linux AMD64 package cross-builds passed. The Linux fileops test binary cross-compiled, and Windows AMD64 `fileops` cross-built. No native Linux or Windows tests ran.
+- On 9front AMD64 in QEMU, all five documented binaries passed. Tests moved files across a disposable `ramfs` mount in both directions and checked bytes, permissions, and mtime. Native tests also covered bind aliases, same-directory directory rename, unsupported entry types, zero-length and multi-buffer files, destination collisions, interrupted transfer, and injected failures through source removal. Mock-terminal tests exercised both pane directions, confirmation cancellation, and partial completion when source removal was denied. No interactive terminal smoke test ran.
+- The README documents the storage and metadata policy and adds the native `ramfs` fixture requirement. The staged path is synchronous through the UI. Active transfer cancellation is available through the package context. Mount and identity checks narrow race windows, and a trusted 9P storage server is still required.
+
+The commit subject is `Move regular files between directories on 9front`.

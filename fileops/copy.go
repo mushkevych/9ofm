@@ -27,8 +27,12 @@ func copyWith(ctx context.Context, r Request, transfer func(io.Writer, io.Reader
 	if err == nil {
 		return Result{Changed: true}, nil
 	}
+	return created.failed(r, PhaseCopy, err)
+}
+
+func (created copyArtifacts) failed(r Request, phase Phase, err error) (Result, error) {
 	result := Result{Retained: created.uncertain}
-	err = r.failure(PhaseCopy, err)
+	err = r.failure(phase, err)
 	retained, cleanupErr := created.remove()
 	result.Retained = append(result.Retained, retained...)
 	if cleanupErr != nil {
@@ -70,6 +74,7 @@ type copyArtifact struct {
 	path   string
 	info   os.FileInfo
 	parent *copyArtifact
+	follow bool
 }
 
 type copyArtifacts struct {
@@ -107,7 +112,11 @@ func (artifact *copyArtifact) check() error {
 			return err
 		}
 	}
-	info, err := os.Lstat(artifact.path)
+	stat := os.Lstat
+	if artifact.follow {
+		stat = os.Stat
+	}
+	info, err := stat(artifact.path)
 	if err != nil {
 		return err
 	}
@@ -216,38 +225,51 @@ func (dir copiedDirectory) chmod(mode os.FileMode) error {
 }
 
 func (created *copyArtifacts) copyRegularFile(ctx context.Context, source, destination string, expected os.FileInfo, parent *copyArtifact) error {
-	mode := expected.Mode()
-	if !mode.IsRegular() {
-		return fmt.Errorf("cannot copy %q with mode %s", source, mode)
+	if !expected.Mode().IsRegular() {
+		return fmt.Errorf("cannot copy %q with mode %s", source, expected.Mode())
 	}
-	input, err := os.Open(source)
+	input, _, err := openCopySource(source, expected)
 	if err != nil {
 		return err
 	}
 	defer input.Close()
-	if err := checkSource(source, expected, func(string) (os.FileInfo, error) { return input.Stat() }); err != nil {
-		return err
+	_, _, err = created.copyFile(ctx, input, destination, expected.Mode().Perm(), parent)
+	return err
+}
+
+func openCopySource(path string, expected os.FileInfo) (*os.File, os.FileInfo, error) {
+	input, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
 	}
+	info, err := input.Stat()
+	if err := checkIdentity(path, expected, info, err); err != nil {
+		return nil, nil, errors.Join(err, input.Close())
+	}
+	return input, info, nil
+}
+
+func (created *copyArtifacts) copyFile(ctx context.Context, input io.Reader, destination string, mode os.FileMode, parent *copyArtifact) (*copyArtifact, int64, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, 0, err
 	}
 	if parent != nil {
 		if err := parent.check(); err != nil {
-			return err
+			return nil, 0, err
 		}
 	}
-	output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm())
+	output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	info, err := output.Stat()
 	if err != nil {
 		created.uncertain = append(created.uncertain, destination)
-		return errors.Join(fmt.Errorf("check created file %q: %w", destination, err), output.Close())
+		return nil, 0, errors.Join(fmt.Errorf("check created file %q: %w", destination, err), output.Close())
 	}
-	created.add(destination, info, parent)
-	_, err = created.transfer(output, canceledReader{ctx, input})
-	return errors.Join(err, output.Close())
+	artifact := created.add(destination, info, parent)
+	n, err := created.transfer(output, canceledReader{ctx, input})
+	return artifact, n, errors.Join(err, output.Close())
 }
 
 type localDirectory struct{ fs.FS }

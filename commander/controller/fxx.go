@@ -301,10 +301,11 @@ func (c *FxxController) sendFileOperation(formID, action string, apply func(cont
 		if err != nil {
 			return err
 		}
-		if _, err := apply(context.Background(), op.request(target)); err != nil {
-			return err
+		result, err := apply(context.Background(), op.request(target))
+		if err == nil || result.Changed || len(result.Retained) != 0 {
+			return errors.Join(err, op.refreshAffected())
 		}
-		return op.refreshAffected()
+		return err
 	})
 	return nil
 }

@@ -17,8 +17,10 @@ type Request struct {
 }
 
 type Result struct {
-	// Changed reports a completed mutation.
+	// Changed reports a mutation visible at the source or destination.
 	Changed bool
+	// Published reports that a staged move reached the destination.
+	Published bool
 	// Retained contains destination paths that may still hold incomplete copy
 	// artifacts after an error. Ownership of an uncertain path is not assumed.
 	Retained []string
@@ -31,6 +33,10 @@ const (
 	PhaseRename   Phase = "rename"
 	PhaseCopy     Phase = "copy"
 	PhaseCleanup  Phase = "cleanup"
+	PhaseStage    Phase = "stage"
+	PhaseVerify   Phase = "verify"
+	PhasePublish  Phase = "publish"
+	PhaseRemove   Phase = "remove"
 )
 
 type ErrorKind string
@@ -79,13 +85,22 @@ func (r Request) validate(ctx context.Context) (Request, error) {
 	if r.ExpectedSource == nil {
 		return r, fmt.Errorf("missing identity for operation source %q", r.Source)
 	}
-	return r, checkSource(r.Source, r.ExpectedSource, os.Lstat)
+	current, err := os.Lstat(r.Source)
+	if err := checkIdentity(r.Source, r.ExpectedSource, current, err); err != nil {
+		return r, err
+	}
+	r.ExpectedSource = current
+	return r, nil
 }
 
 // Path-based identity checks narrow the race window. An external process can
 // still change the entry or namespace between a check and the next syscall.
 func checkSource(path string, expected os.FileInfo, stat func(string) (os.FileInfo, error)) error {
 	current, err := stat(path)
+	return checkIdentity(path, expected, current, err)
+}
+
+func checkIdentity(path string, expected, current os.FileInfo, err error) error {
 	if err != nil {
 		return fmt.Errorf("recheck operation source: %w", err)
 	}
@@ -98,11 +113,6 @@ func checkSource(path string, expected os.FileInfo, stat func(string) (os.FileIn
 // Rename changes a path without replacing an existing destination.
 func Rename(ctx context.Context, r Request) (Result, error) {
 	return rename(ctx, r, renameNoReplace)
-}
-
-// Move currently uses exclusive native rename, with no copy-and-remove fallback.
-func Move(ctx context.Context, r Request) (Result, error) {
-	return Rename(ctx, r)
 }
 
 func rename(ctx context.Context, r Request, mutate func(string, string) error) (Result, error) {

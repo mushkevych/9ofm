@@ -76,6 +76,32 @@ Saving is unavailable on 9front and mounted 9P filesystems. Plan 9's
 removes the destination before attempting that operation. On those
 filesystems the editor offers **Discard** and **Cancel**.
 
+## Moving files
+
+Press `F6` or click **MOVE** to move the selected entry to the other pane.
+The confirmation lets you edit the destination. An occupied destination is
+refused unless it resolves to the same entry. On 9front, moves within the
+same directory use native rename.
+Moving a regular file to another directory requires enough free space for a
+full copy. 9ofm checks the copy's bytes, permissions, and modification time
+before publishing it, then checks the source again before removing it. If
+publication changes the timestamp on 9front, 9ofm restores it and verifies
+the destination bytes again before removing the source.
+Ownership, ACLs, and extended attributes are outside this copy's metadata
+policy. If the destination cannot preserve permissions or modification time,
+the source stays in place.
+
+On 9front, the copy-and-remove path requires a regular file on the same
+mounted filesystem as its parent. It refuses special modes, common control
+file names, and standard synthetic namespaces. A 9P server can still present
+a synthetic entry as an ordinary file. Use cross-directory Move only on
+trusted storage mounts and avoid editing either entry during the move.
+
+If 9ofm reports an incomplete move after publishing the copy, inspect both
+paths before retrying. The dialog reports any staging path that may need
+inspection. Use **Cancel** or `Esc` before confirming. Once confirmed, the
+transfer runs synchronously.
+
 ## Installation
 
 **macOS on Apple Silicon**
@@ -147,7 +173,8 @@ GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/registry.test ./internal/e
 
 Transfer the five binaries to a disposable directory on 9front AMD64.
 Run them there from `rc` so the namespace tests exercise native mounts,
-export helpers, and filesystem semantics.
+export helpers, and filesystem semantics. The fileops tests start a disposable
+`/bin/ramfs` mount and unmount it after the move checks.
 
 ```rc
 chmod +x commander.test model.test fileops.test export.test registry.test
