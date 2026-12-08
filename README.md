@@ -1,10 +1,9 @@
 # 9ofm
 
-[![CI](https://github.com/mushkevych/9ofm/actions/workflows/ci.yaml/badge.svg)](https://github.com/mushkevych/9ofm/actions/workflows/ci.yaml)
+[![CI](https://github.com/mushkevych/9ofm/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/mushkevych/9ofm/actions/workflows/ci.yml)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/mushkevych/9ofm?logo=go)](https://github.com/mushkevych/9ofm/blob/master/go.mod)
-[![Platform](https://img.shields.io/badge/platform-9front%20%2F%20Plan%209-blue)](https://9front.org/)
+[![Platform](https://img.shields.io/badge/platform-9front-blue.svg)](https://9front.org/)
 [![License](https://img.shields.io/github/license/mushkevych/9ofm)](https://github.com/mushkevych/9ofm/blob/master/LICENSE)
-
 
 **An orthodox file manager for 9front/plan9**
 
