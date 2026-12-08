@@ -86,7 +86,7 @@ func (app *Application) addNamespaceHeader() {
 		}
 	}
 	explorer.header.SetSelectedFunc(open)
-	app.theme.StyleButton(explorer.header)
+	app.theme.StyleHeaderButton(explorer.header)
 	app.flexLayout.AddItem(explorer.header, 1, 0, false)
 	app.closeNamespace = func() {
 		if explorer.picker != nil {

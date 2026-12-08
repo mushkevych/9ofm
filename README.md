@@ -15,10 +15,11 @@ To start up
 Both panes start at `/` by default. A positional path sets both panes, and
 `-a` and `-b` override the left and right panes respectively.
 
-Graphite is the default theme. It uses teal headers and function-key bars,
-a turquoise selection in the active pane, and a gray selection in the other
-pane. The active path starts with `>`. Color-limited terminals use indexed
-colors, and monochrome terminals use text markers and selection attributes.
+Graphite is the default theme. Headers and function-key bars use white on
+dark teal where supported and black on turquoise in native 9front `vt`.
+Other indexed palettes use a high-contrast fallback. The active pane has
+a turquoise selection and a `>` path marker. Monochrome terminals use
+text markers and selection attributes.
 
 The minimum supported terminal size is **80 columns × 36 rows**. Use
 **120 × 48** for the reference layout, which usually fits Name, Size,
@@ -29,10 +30,10 @@ window for `vt -xbr` and check its cell dimensions with `echo $COLS $LINES`
 in the `vt` shell before launching 9ofm. 9ofm follows the reported size as
 the window changes.
 
-![Graphite file manager at 120 × 48](agentic_knowledge/screenshots/graphite-file-manager.png)
+![Graphite file manager in native 9front vt](agentic_knowledge/screenshots/graphite-file-manager.png)
 
-[View the read-only viewer at 120 × 48](agentic_knowledge/screenshots/graphite-viewer.png).
-Both images are renders of the application’s captured 9front serial output.
+[View the read-only viewer in native 9front vt](agentic_knowledge/screenshots/graphite-viewer.png).
+Both images were captured from native 9front `vt -xbr` in rio.
 
 On 9front, use paths visible under `/` in your current namespace. To browse a
 device tree by its `#` name, bind it to a directory first and open that directory.

@@ -251,7 +251,7 @@ func (p *EditorPage) drawHeader(screen tcell.Screen, x, y, width int) {
 	}
 	DrawLine(screen, x, y, width, title, p.theme.Header)
 	if p.Dirty() && width >= 10 {
-		screen.PutStrStyled(x+5, y, "[MOD]", p.theme.Header.Foreground(p.theme.Warning.GetForeground()))
+		screen.PutStrStyled(x+5, y, "[MOD]", p.theme.ModifiedIndicator)
 	}
 }
 
