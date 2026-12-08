@@ -69,3 +69,13 @@ The staged path shares Copy's exclusive creation, transfer, and identity-checked
 - The README documents the storage and metadata policy and adds the native `ramfs` fixture requirement. The staged path is synchronous through the UI. Active transfer cancellation is available through the package context. Mount and identity checks narrow race windows, and a trusted 9P storage server is still required.
 
 The commit subject is `Move regular files between directories on 9front`.
+
+## Increment 8 — Recoverable Replace
+
+The F6 dialog offers a separate Replace confirmation for two existing, distinct regular files. Replace writes an operation record, relocates the original destination to an exclusive sibling backup, and publishes either the same-directory source or a verified cross-directory stage. It restores the backup with exclusive rename when failure leaves the original name safely available. Uncertain mutations and failed source removal retain recovery paths. Failed post-completion cleanup has its own message.
+
+- macOS ARM64 tests and host and Plan 9 static analysis passed. The application and test binaries cross-built for 9front, and the Linux AMD64 application cross-built.
+- All five test binaries passed on 9front AMD64 in QEMU. Tests exercised same-directory and staged Replace, changed targets, failures around backup and publication, a foreign destination, source removal failure, backup cleanup failure, and separate confirmation and cancellation. Native tests used mock UI input. Modifier keys, interactive terminal behavior, and power-loss durability remain unverified.
+- The README documents manual recovery. The JSON-lines record captures native identities and parent mount information. A recovery phase is evidence to reconcile with the original namespace and current entries. Recovery records are not replayed automatically.
+
+The commit subject is `Add explicit recoverable file replacement`.

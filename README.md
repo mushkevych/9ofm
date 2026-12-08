@@ -102,6 +102,30 @@ paths before retrying. The dialog reports any staging path that may need
 inspection. Use **Cancel** or `Esc` before confirming. Once confirmed, the
 transfer runs synchronously.
 
+### Replacing an existing file
+
+In the F6 dialog, enter an existing regular file and choose **Replace…**.
+Review the two paths in the separate confirmation before choosing **OK**.
+Replace moves the old destination to a sibling backup, then publishes the
+incoming file. This sequence is non-atomic. A cross-directory replacement
+also needs space for a full staged copy.
+
+Interrupted operations and cleanup failures can leave a
+`.9ofm-backup-*` sibling and a JSON-lines record under
+`$HOME/.9ofm/recovery` (the Plan 9 home directory on 9front). Set
+`9OFM_RECOVERY_DIR` to use another absolute private directory. The record
+lists the original paths, native file identities, and the last completed or
+attempted phase. A phase marked `before-*` can mean that its mutation took
+effect before the next record was written.
+
+Inspect the paths in the same namespace and on the original mounts. Check
+the backup and source against the record's identities and compare file
+contents. If the original destination is absent and the backup is verified,
+use F2 to rename the backup to the original name with collision protection.
+If the destination already exists or any identity is uncertain, keep the
+entries and record while checking their contents. Recovery is manual. The
+journal does not guarantee that records or file data survive power loss.
+
 ## Installation
 
 **macOS on Apple Silicon**

@@ -33,6 +33,8 @@ const (
 	PhaseRename   Phase = "rename"
 	PhaseCopy     Phase = "copy"
 	PhaseCleanup  Phase = "cleanup"
+	PhaseBackup   Phase = "backup"
+	PhaseRestore  Phase = "restore"
 	PhaseStage    Phase = "stage"
 	PhaseVerify   Phase = "verify"
 	PhasePublish  Phase = "publish"

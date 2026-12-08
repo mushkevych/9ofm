@@ -203,12 +203,24 @@ func (op fileOperation) validateLocalSource() error {
 	return nil
 }
 
-func (c *FxxController) confirmFileOperation(formID string, modal *tview.Modal, op fileOperation, apply func() error) {
+func (c *FxxController) confirmFileOperation(formID string, modal *tview.Modal, op fileOperation, apply func() error, replace ...func() error) {
 	focus := op.source.GraphicElement()
 	modal.AddButtons([]string{"OK", "Cancel"})
+	if len(replace) > 0 {
+		modal.AddButtons([]string{"Replace…"})
+	}
 	modal.SetDoneFunc(func(_ int, label string) {
 		c.closeModal()
-		if label != "OK" {
+		switch label {
+		case "Replace…":
+			if err := op.validateContext(); err != nil {
+				c.showError(err, focus)
+			} else if err := replace[0](); err != nil {
+				c.showError(err, focus)
+			}
+			return
+		case "OK":
+		default:
 			return
 		}
 		// Run synchronously on the UI loop. Namespace installation and
@@ -296,16 +308,60 @@ func (c *FxxController) sendFileOperation(formID, action string, apply func(cont
 	modal.SetTitleAlign(tview.AlignCenter)
 	modal.GetForm().AddInputField(label, filepath.Join(directory, name), 20, nil, nil)
 	destination := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField)
-	c.confirmFileOperation(formID, modal, op, func() error {
+	run := func() error {
 		target, err := operationDestination(directory, destination.GetText())
 		if err != nil {
 			return err
 		}
 		result, err := apply(context.Background(), op.request(target))
-		if err == nil || result.Changed || len(result.Retained) != 0 {
-			return errors.Join(err, op.refreshAffected())
+		return op.refreshResult(result, err)
+	}
+	if formID == "formMove" {
+		c.confirmFileOperation(formID, modal, op, run, func() error {
+			target, err := operationDestination(directory, destination.GetText())
+			if err != nil {
+				return err
+			}
+			return c.confirmReplace(op, target)
+		})
+	} else {
+		c.confirmFileOperation(formID, modal, op, run)
+	}
+	return nil
+}
+
+func (op fileOperation) refreshResult(result fileops.Result, err error) error {
+	if err == nil || result.Changed || len(result.Retained) != 0 {
+		return errors.Join(err, op.refreshAffected())
+	}
+	return err
+}
+
+func (c *FxxController) confirmReplace(op fileOperation, target string) error {
+	info, err := os.Lstat(target)
+	if err != nil {
+		return fmt.Errorf("inspect existing replacement destination: %w", err)
+	}
+	if !op.info.Mode().IsRegular() || !info.Mode().IsRegular() || os.SameFile(op.info, info) {
+		return fmt.Errorf("replacement requires two distinct regular files")
+	}
+	modal := tview.NewModal()
+	modal.SetTitle("Confirm Replace")
+	modal.SetText(tview.Escape(fmt.Sprintf(
+		"Move %q to %q and replace the existing file? Replacement uses a backup and is not atomic.", op.path, target)))
+	c.confirmFileOperation("formReplace", modal, op, func() error {
+		directory := os.Getenv("9OFM_RECOVERY_DIR")
+		if directory == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			directory = filepath.Join(home, ".9ofm", "recovery")
 		}
-		return err
+		result, err := fileops.Replace(context.Background(), fileops.ReplaceRequest{
+			Request: op.request(target), ExpectedDestination: info, JournalDirectory: directory,
+		})
+		return op.refreshResult(result, err)
 	})
 	return nil
 }

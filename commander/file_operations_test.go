@@ -548,3 +548,36 @@ func TestMoveBetweenPanesAndCancelConfirmation(t *testing.T) {
 		}
 	}
 }
+
+func TestReplaceRequiresSeparateConfirmation(t *testing.T) {
+	app, left, right := operationFixture(t)
+	t.Setenv("9OFM_RECOVERY_DIR", filepath.Join(t.TempDir(), "recovery"))
+	source, target := filepath.Join(left, "left-entry"), filepath.Join(right, "right-entry")
+	if err := os.WriteFile(source, []byte("incoming"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app.AlphaPanel.GraphicElement().(*tview.Table).Select(2, 0)
+	for _, confirm := range []bool{false, true} {
+		fileOperationKey(app, tcell.KeyF6)
+		form := operationModal(t, app)
+		form.GetFormItem(0).(*tview.InputField).SetText(target)
+		pressOperationButton(app, form.GetButton(2))
+		if page, _ := app.pages.GetFrontPage(); page != "formReplace" {
+			t.Fatalf("Replace opened %q", page)
+		}
+		assertOperationFile(t, source, "incoming")
+		assertOperationFile(t, target, "fixture")
+		if !confirm {
+			fileOperationKey(app, tcell.KeyEscape)
+			continue
+		}
+		pressOperationButton(app, operationModal(t, app).GetButton(0))
+		if page, _ := app.pages.GetFrontPage(); page != mainPage {
+			t.Fatalf("confirming Replace opened %q", page)
+		}
+	}
+	assertOperationFile(t, target, "incoming")
+	if _, err := os.Lstat(source); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("source after Replace: %v", err)
+	}
+}
