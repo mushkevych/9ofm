@@ -8,7 +8,9 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
+	"github.com/mushkevych/9ofm/filesearch"
 	"github.com/mushkevych/9ofm/internal/direntries"
 )
 
@@ -16,10 +18,13 @@ import (
 type FilesystemSession struct {
 	root  DirectoryReader
 	local bool
+	id    filesearch.ContextID
 }
 
+var nextFilesystemContext atomic.Uint64
+
 func NewLocalFilesystemSession() FilesystemSession {
-	return FilesystemSession{root: fsDirectoryReader{os.DirFS("/")}, local: true}
+	return FilesystemSession{root: fsDirectoryReader{os.DirFS("/")}, local: true, id: filesearch.ContextID(nextFilesystemContext.Add(1))}
 }
 
 func NewReadOnlyFilesystemSession(root fs.FS) FilesystemSession {
@@ -27,7 +32,12 @@ func NewReadOnlyFilesystemSession(root fs.FS) FilesystemSession {
 }
 
 func NewReadOnlyDirectorySession(root DirectoryReader) FilesystemSession {
-	return FilesystemSession{root: root}
+	return FilesystemSession{root: root, id: filesearch.ContextID(nextFilesystemContext.Add(1))}
+}
+
+// Search searches entries using this session's namespace-relative paths.
+func (s FilesystemSession) Search(query filesearch.Query) ([]filesearch.Result, error) {
+	return filesearch.Search(s.root, s.id, query)
 }
 
 type DirectoryReader interface {
