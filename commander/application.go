@@ -19,10 +19,11 @@ const (
 
 type Application struct {
 	tviewApp        *tview.Application
+	theme           view.Theme
 	AlphaPanel      *controller.FilePanelController
 	BetaPanel       *controller.FilePanelController
 	BottomRow       *controller.FxxController
-	flexLayout      *tview.Flex
+	flexLayout      *fileManagerLayout
 	pages           *tview.Pages
 	namespaceKey    func(*tcell.EventKey) bool
 	closeNamespace  func()
@@ -57,13 +58,16 @@ func NewApplication(tviewApp *tview.Application, alphaRoot, betaRoot string) (*A
 }
 
 func buildControllers(tviewApp *tview.Application, alphaRoot, betaRoot string) (*Application, error) {
+	theme := view.ThemeFor(tviewApp)
+	theme.ApplyDefaults()
 	pages := tview.NewPages()
 	application := &Application{
 		tviewApp:   tviewApp,
-		AlphaPanel: controller.NewFilePanelController("alphaFilePanel"),
-		BetaPanel:  controller.NewFilePanelController("betaFilePanel"),
+		theme:      theme,
+		AlphaPanel: controller.NewFilePanelController("alphaFilePanel", theme),
+		BetaPanel:  controller.NewFilePanelController("betaFilePanel", theme),
 		BottomRow:  controller.NewFxxController(tviewApp, pages),
-		flexLayout: tview.NewFlex(),
+		flexLayout: &fileManagerLayout{Flex: tview.NewFlex(), theme: theme},
 		pages:      pages,
 	}
 
@@ -143,7 +147,22 @@ func (app *Application) buildLayout() error {
 	app.flexLayout.AddItem(panels, 0, 8, false)
 
 	// bottom row with F1-F12 buttons
-	app.flexLayout.AddItem(app.BottomRow.GraphicElement(), 1, 1, false)
+	status := tview.NewBox()
+	status.SetDrawFunc(func(screen tcell.Screen, x, y, width, height int) (int, int, int, int) {
+		_, _, w, h := app.flexLayout.GetRect()
+		if view.BelowMinimum(w, h) {
+			view.DrawLine(screen, x, y, width, view.SizeWarning, app.theme.Warning)
+		} else if app.activeFilePanel != nil {
+			view.DrawLine(screen, x, y, width, app.activeFilePanel.SelectionDetails(width), app.theme.StatusLine)
+		}
+		return x, y, width, height
+	})
+	app.flexLayout.AddItem(status, 1, 0, false)
+	app.flexLayout.AddItem(app.BottomRow.GraphicElement(), 1, 0, false)
+	app.flexLayout.exit = view.NewActionBar(app.theme, view.Action{
+		Key: tcell.KeyF10, Label: "F10 Exit", ShortLabel: "Exit",
+		Run: func() { app.BottomRow.HandleKey(tcell.KeyF10) },
+	})
 
 	app.flexLayout.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
 		if name, _ := app.pages.GetFrontPage(); name != mainPage {
@@ -154,13 +173,30 @@ func (app *Application) buildLayout() error {
 	app.pages.AddPage(mainPage, app.flexLayout, true, true)
 	app.tviewApp.SetRoot(app.pages, true)
 	app.tviewApp.EnableMouse(true)
+	var resizedSincePress bool
+	app.tviewApp.SetAfterResizeFunc(func(int, int) { resizedSincePress = true })
+	app.tviewApp.SetMouseCapture(func(event *tcell.EventMouse, action tview.MouseAction) (*tcell.EventMouse, tview.MouseAction) {
+		switch action {
+		case tview.MouseLeftDown:
+			resizedSincePress = false
+		case tview.MouseLeftClick, tview.MouseLeftDoubleClick:
+			if resizedSincePress {
+				return nil, action
+			}
+		}
+		return event, action
+	})
 
 	app.tviewApp.SetAfterFocusFunc(func(focus tview.Primitive) {
 		switch focus {
 		case app.AlphaPanel.GraphicElement():
+			app.AlphaPanel.SetActive(true)
+			app.BetaPanel.SetActive(false)
 			app.activeFilePanel = app.AlphaPanel
 			app.BottomRow.SetFilePanels(app.AlphaPanel, app.BetaPanel)
 		case app.BetaPanel.GraphicElement():
+			app.BetaPanel.SetActive(true)
+			app.AlphaPanel.SetActive(false)
 			app.activeFilePanel = app.BetaPanel
 			app.BottomRow.SetFilePanels(app.BetaPanel, app.AlphaPanel)
 		}
@@ -185,7 +221,13 @@ func (app *Application) Render() error {
 
 func (app *Application) registerGlobalKeymaps() error {
 	app.tviewApp.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		name, _ := app.pages.GetFrontPage()
+		name, front := app.pages.GetFrontPage()
+		if !event.Pressed() {
+			return nil
+		}
+		if dialog, ok := front.(*view.Dialog); ok && dialog.BlocksInput(event.Key()) {
+			return nil
+		}
 		if app.BottomRow.BlocksContextChanges() {
 			if app.BottomRow.HandleKey(event.Key()) {
 				return nil

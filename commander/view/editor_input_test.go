@@ -74,7 +74,7 @@ func TestEditableBufferPasteAndReplace(t *testing.T) {
 		t.Fatalf("undo yielded %q, dirty = %t", got, page.Dirty())
 	}
 
-	x, y, _, _ := page.replaceButton.GetRect()
+	x, y, _, _ := page.bar.ActionRect(tcell.KeyF4)
 	mouse := tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone)
 	consumed, _ := page.MouseHandler()(tview.MouseLeftClick, mouse, func(tview.Primitive) {})
 	if !consumed || !replaceOpened {

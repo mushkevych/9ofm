@@ -34,8 +34,8 @@ var editorSyntax = func() *editor.RuntimeFiles {
 	return files
 }()
 
-var editorColors = func() editor.Colorscheme {
-	base := tcell.StyleDefault.Foreground(color.White).Background(color.Black)
+func editorColors(theme Theme) editor.Colorscheme {
+	base := theme.Content
 	return editor.Colorscheme{
 		"default":             base,
 		"comment":             base.Foreground(color.Silver).Italic(true),
@@ -46,10 +46,11 @@ var editorColors = func() editor.Colorscheme {
 		"type":                base.Foreground(color.Lime),
 		"special":             base.Foreground(color.Aqua),
 		"symbol":              base.Foreground(color.Silver),
-		"line-number":         base.Foreground(color.Silver),
-		"current-line-number": base.Bold(true),
+		"line-number":         theme.EditorGutter,
+		"current-line-number": theme.EditorGutter.Foreground(theme.Content.GetForeground()).Bold(true),
+		"selection":           theme.ActiveSelection,
 	}
-}()
+}
 
 func newEditorViewport(path, text string) *editorViewport {
 	// Only the basename is needed for syntax detection.
@@ -66,7 +67,7 @@ func newEditorViewport(path, text string) *editorViewport {
 	view.SetAutocompleteProvider(nil)
 	if path != "" {
 		buffer.Settings["cursorline"] = false
-		view.SetColorscheme(editorColors)
+		view.SetColorscheme(editorColors(Graphite(16)))
 		if filepath.Ext(path) != ".rc" {
 			view.SetRuntimeFiles(editorSyntax)
 		}

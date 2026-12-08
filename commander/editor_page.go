@@ -30,6 +30,7 @@ func (app *Application) openEditorPreview() {
 		app.pages.RemovePage(editorPreviewPage)
 		app.tviewApp.SetFocus(previousFocus)
 	})
+	page.SetTheme(app.theme)
 	app.pages.AddAndSwitchToPage(editorPreviewPage, page, true)
 	app.tviewApp.SetFocus(page)
 }
@@ -144,6 +145,7 @@ func (app *Application) openSelectedText(editing bool) {
 	page.SetGoToAction(func(line int, submit func(string)) {
 		app.showEditorGoTo(line, submit, page)
 	})
+	page.SetTheme(app.theme)
 	app.pages.AddAndSwitchToPage(pageName, page, true)
 	app.tviewApp.SetFocus(page)
 }
@@ -162,7 +164,7 @@ func (app *Application) showFileError(path string, editing bool, err error, focu
 }
 
 func (app *Application) confirmEditorExit(focus tview.Primitive, save, discard func()) {
-	dialog := tview.NewModal()
+	dialog := view.NewDialog(app.theme, app.theme.Warning)
 	dialog.SetText("Unsaved changes")
 	buttons := []string{"Discard", "Cancel"}
 	if save != nil {
@@ -193,7 +195,7 @@ func (app *Application) refreshSavedFile(path string) error {
 }
 
 func (app *Application) showEditorReplace(query string, submit func(string, string), focus tview.Primitive) {
-	dialog := tview.NewModal()
+	dialog := view.NewDialog(app.theme, app.theme.Content)
 	dialog.SetText("Replace all literal matches")
 	form := dialog.GetForm()
 	form.AddInputField("Find ", query, 24, nil, nil)
@@ -211,7 +213,8 @@ func (app *Application) showEditorReplace(query string, submit func(string, stri
 }
 
 func (app *Application) showViewerError(message string, focus tview.Primitive) {
-	dialog := tview.NewModal()
+	dialog := view.NewDialog(app.theme, app.theme.Error)
+	dialog.SetTitle("File error")
 	dialog.SetText(tview.Escape(message))
 	dialog.AddButtons([]string{"OK"})
 	dialog.SetDoneFunc(func(int, string) {
@@ -225,7 +228,7 @@ func (app *Application) showViewerSearch(query string, submit func(string), focu
 }
 
 func (app *Application) showEditorPrompt(title, label, value, action string, submit func(string), focus tview.Primitive) {
-	dialog := tview.NewModal()
+	dialog := view.NewDialog(app.theme, app.theme.Content)
 	dialog.SetText(title)
 	dialog.GetForm().AddInputField(label, value, 24, nil, nil)
 	field := dialog.GetForm().GetFormItem(0).(*tview.InputField)
@@ -247,19 +250,7 @@ func (app *Application) showEditorPrompt(title, label, value, action string, sub
 	app.showViewerDialog(dialog)
 }
 
-type viewerDialog struct {
-	*tview.Modal
-}
-
-func (dialog *viewerDialog) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, func(tview.Primitive)) (bool, tview.Primitive) {
-	return func(action tview.MouseAction, event *tcell.EventMouse, focus func(tview.Primitive)) (bool, tview.Primitive) {
-		_, capture := dialog.Modal.MouseHandler()(action, event, focus)
-		return true, capture
-	}
-}
-
-func (app *Application) showViewerDialog(modal *tview.Modal) {
-	dialog := &viewerDialog{Modal: modal}
+func (app *Application) showViewerDialog(dialog *view.Dialog) {
 	app.pages.AddPage(viewerDialogPage, dialog, true, true)
 	app.tviewApp.SetFocus(dialog)
 }

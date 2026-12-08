@@ -35,9 +35,13 @@ func configureTerminal(app *tview.Application) error {
 		_ = device.Close()
 		return err
 	}
-	app.SetScreen(screen)
+	app.SetScreen(plan9VTScreen{Screen: screen})
 	return nil
 }
+
+type plan9VTScreen struct{ tcell.Screen }
+
+func (plan9VTScreen) Plan9VTPalette() {}
 
 type plan9VT struct {
 	io.ReadWriteCloser

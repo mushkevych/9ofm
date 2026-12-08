@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tview "codeberg.org/tslocum/cview"
+	"github.com/mushkevych/9ofm/commander/view"
 	"github.com/mushkevych/9ofm/fileops"
 )
 
@@ -66,7 +67,8 @@ func (c *FxxController) runOperation(action, target string, op fileOperation, ap
 	})
 
 	focus := op.source.GraphicElement()
-	modal := tview.NewModal()
+	modal := view.NewDialog(c.theme, c.theme.Content)
+	modal.SetTitle("File operation in progress")
 	modal.AddButtons([]string{"Cancel"})
 	update := func() {
 		work.mu.Lock()

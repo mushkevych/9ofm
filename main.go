@@ -72,6 +72,19 @@ func initLogging() {
 // Run is the UI entrypoint.
 func Run() error {
 	tviewApp := tview.NewApplication()
+	if err := configureTerminal(tviewApp); err != nil {
+		return err
+	}
+	if err := tviewApp.Init(); err != nil {
+		return err
+	}
+	screen := tviewApp.GetScreen()
+	started := false
+	defer func() {
+		if !started {
+			screen.Fini()
+		}
+	}()
 	application, err := commander.NewApplication(tviewApp, alphaRoot, betaRoot)
 	if err != nil {
 		return err
@@ -80,10 +93,7 @@ func Run() error {
 	if err := application.Render(); err != nil {
 		return err
 	}
-	if err := configureTerminal(tviewApp); err != nil {
-		return err
-	}
-
+	started = true
 	if err := application.Run(); err != nil {
 		log.Error("main loop error: ", err)
 		return err

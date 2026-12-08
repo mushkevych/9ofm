@@ -13,6 +13,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/gdamore/tcell/v3/vt"
 	"github.com/mushkevych/9ofm/commander/model"
+	"github.com/mushkevych/9ofm/commander/view"
 )
 
 func operationFixture(t *testing.T) (*Application, string, string) {
@@ -43,7 +44,7 @@ func operationPanes(t *testing.T, rightEntry string) (*Application, string, stri
 func operationModal(t *testing.T, app *Application) *tview.Form {
 	t.Helper()
 	_, front := app.pages.GetFrontPage()
-	modal, ok := front.(*tview.Modal)
+	modal, ok := front.(*view.Dialog)
 	if !ok {
 		t.Fatal("expected a confirmation dialog")
 	}
@@ -279,7 +280,7 @@ func TestCopyUsesEditedDestinationAndRefreshesPanes(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(right, "left-entry")); !os.IsNotExist(err) {
 		t.Fatalf("copy used the initial destination: %v", err)
 	}
-	if got := string(app.BetaPanel.GraphicElement().(*tview.Table).GetCell(2, 3).Text); got != "edited-destination" {
+	if got := string(app.BetaPanel.GraphicElement().(*tview.Table).GetCell(2, 0).Text); got != "edited-destination" {
 		t.Fatalf("destination pane first entry = %q after copy", got)
 	}
 }
@@ -316,10 +317,10 @@ func TestFailedSecondPaneLoadPreservesPendingCopy(t *testing.T) {
 	assertOperationFile(t, filepath.Join(left, "copied-from-right"), "fixture")
 	assertOperationFile(t, filepath.Join(right, "right-entry"), "fixture")
 	leftTable := app.AlphaPanel.GraphicElement().(*tview.Table)
-	if got := string(leftTable.GetCell(2, 3).Text); got != "copied-from-right" {
+	if got := string(leftTable.GetCell(2, 0).Text); got != "copied-from-right" {
 		t.Fatalf("left pane first entry = %q after copy", got)
 	}
-	if got := string(pane.GetCell(2, 3).Text); got != "right-entry" {
+	if got := string(pane.GetCell(2, 0).Text); got != "right-entry" {
 		t.Fatalf("right pane first entry = %q after copy", got)
 	}
 }
@@ -345,7 +346,7 @@ func TestRenameUnchangedThenRefreshBothPanes(t *testing.T) {
 	form.GetFormItem(0).(*tview.InputField).SetText("renamed")
 	pressOperationButton(app, form.GetButton(0))
 	for _, panel := range []*tview.Table{table, app.BetaPanel.GraphicElement().(*tview.Table)} {
-		if got := string(panel.GetCell(2, 3).Text); got != "renamed" {
+		if got := string(panel.GetCell(2, 0).Text); got != "renamed" {
 			t.Fatalf("pane entry = %q after rename", got)
 		}
 	}
@@ -413,8 +414,12 @@ func TestFooterShortcutsAndClicksShareActions(t *testing.T) {
 				if method == "keyboard" {
 					fileOperationKey(app, tcell.KeyF2+tcell.Key(i))
 				} else {
-					x, y, w, _ := app.BottomRow.GraphicElement().GetRect()
-					clickFileOperation(app, x+(2*i+1)*w/18, y)
+					x, y, w, _ := app.BottomRow.GraphicElement().(*view.ActionBar).ActionRect(tcell.KeyF2 + tcell.Key(i))
+					if w > 0 {
+						clickFileOperation(app, x+w/2, y)
+					} else if i != 7 {
+						t.Fatalf("missing F%d slot", i+2)
+					}
 				}
 				if front, _ := app.pages.GetFrontPage(); front != name {
 					t.Fatalf("F%d opened %q, want %q", i+2, front, name)
@@ -484,8 +489,8 @@ func TestInvalidFileOperationShowsErrorForKeyAndClick(t *testing.T) {
 		if method == "keyboard" {
 			fileOperationKey(app, tcell.KeyF8)
 		} else {
-			x, y, w, _ := app.BottomRow.GraphicElement().GetRect()
-			clickFileOperation(app, x+13*w/18, y)
+			x, y, w, _ := app.BottomRow.GraphicElement().(*view.ActionBar).ActionRect(tcell.KeyF8)
+			clickFileOperation(app, x+w/2, y)
 		}
 		if name, _ := app.pages.GetFrontPage(); name != "fileOperationError" {
 			t.Fatalf("%s did not open the file error dialog: %q", method, name)
@@ -511,7 +516,7 @@ func TestMoveBetweenPanesAndCancelConfirmation(t *testing.T) {
 	} {
 		app.tviewApp.SetFocus(tc.source)
 		for row := 2; row < tc.source.GetRowCount(); row++ {
-			if string(tc.source.GetCell(row, 3).Text) == filepath.Base(tc.from) {
+			if string(tc.source.GetCell(row, 0).Text) == filepath.Base(tc.from) {
 				tc.source.Select(row, 0)
 				break
 			}
@@ -538,7 +543,7 @@ func TestMoveBetweenPanesAndCancelConfirmation(t *testing.T) {
 		for pane, present := range map[*tview.Table]bool{tc.source: false, tc.target: true} {
 			found := false
 			for row := 2; row < pane.GetRowCount(); row++ {
-				if string(pane.GetCell(row, 3).Text) == filepath.Base(tc.from) {
+				if string(pane.GetCell(row, 0).Text) == filepath.Base(tc.from) {
 					found = true
 				}
 			}
@@ -586,5 +591,46 @@ func TestReplaceRequiresSeparateConfirmation(t *testing.T) {
 	assertOperationFile(t, target, "incoming")
 	if _, err := os.Lstat(source); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("source after Replace: %v", err)
+	}
+}
+
+func TestRemoveConfirmationResizesSafely(t *testing.T) {
+	app, left, _ := operationFixture(t)
+	screen := operationScreen(t, app)
+	app.AlphaPanel.GraphicElement().(*tview.Table).Select(2, 0)
+	fileOperationKey(app, tcell.KeyF8)
+	form := operationModal(t, app)
+	if !form.GetButton(1).HasFocus() {
+		t.Fatal("remove confirmation did not focus Cancel")
+	}
+	app.pages.Draw(screen)
+	_, dialog := app.pages.GetFrontPage()
+	x, y, w, h := dialog.GetRect()
+	if x < 0 || y < 0 || x+w > 99 || y+h > 24 {
+		t.Fatalf("dialog outside screen: %d,%d %dx%d", x, y, w, h)
+	}
+
+	capture := app.tviewApp.GetMouseCapture()
+	bx, by, _, _ := form.GetButton(0).GetRect()
+	event := tcell.NewEventMouse(bx, by, tcell.Button1, tcell.ModNone)
+	capture(event, tview.MouseLeftDown)
+	app.pages.SetRect(0, 0, 12, 4)
+	app.tviewApp.GetAfterResizeFunc()(12, 4)
+	app.pages.Draw(screen)
+	if click, _ := capture(event, tview.MouseLeftClick); click != nil {
+		t.Fatal("resize allowed a click begun in the previous layout")
+	}
+	fileOperationKey(app, tcell.KeyEnter)
+	if page, _ := app.pages.GetFrontPage(); page != "formRmdir" {
+		t.Fatalf("Enter activated a hidden command: %s", page)
+	}
+	app.pages.SetRect(0, 0, 99, 24)
+	app.pages.Draw(screen)
+	if !form.GetButton(1).HasFocus() {
+		t.Fatal("resize changed the focused button")
+	}
+	fileOperationKey(app, tcell.KeyEscape)
+	if _, err := os.Stat(filepath.Join(left, "left-entry")); err != nil {
+		t.Fatalf("file changed while resizing the confirmation: %v", err)
 	}
 }

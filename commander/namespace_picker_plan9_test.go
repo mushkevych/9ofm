@@ -28,7 +28,7 @@ func TestNamespacePickerActionsAndScrolling(t *testing.T) {
 		return explorer.picker != nil && picker.handleKey(event.Key())
 	}
 
-	terminal := vt.NewMockTerm(vt.MockOptSize{X: 30, Y: 22})
+	terminal := vt.NewMockTerm(vt.MockOptSize{X: 80, Y: 22})
 	screen, err := tcell.NewTerminfoScreenFromTty(terminal)
 	if err != nil {
 		t.Fatal(err)
@@ -38,13 +38,21 @@ func TestNamespacePickerActionsAndScrolling(t *testing.T) {
 	}
 	t.Cleanup(screen.Fini)
 	draw := func(height int) {
-		app.pages.SetRect(0, 0, 30, height)
+		app.pages.SetRect(0, 0, 80, height)
 		app.pages.Draw(screen)
 	}
 	mouse := func(target tview.Primitive, action tview.MouseAction) {
 		x, y, w, _ := target.GetRect()
 		event := tcell.NewEventMouse(x+w/2, y, tcell.ButtonNone, tcell.ModNone)
 		app.pages.MouseHandler()(action, event, ui.SetFocus)
+	}
+	clickAction := func(key tcell.Key) {
+		x, y, w, _ := picker.bar.ActionRect(key)
+		if w == 0 {
+			t.Fatalf("no slot for %v", key)
+		}
+		event := tcell.NewEventMouse(x+w/2, y, tcell.ButtonNone, tcell.ModNone)
+		app.pages.MouseHandler()(tview.MouseLeftClick, event, ui.SetFocus)
 	}
 	key := func(value tcell.Key) {
 		event := tcell.NewEventKey(value, "", tcell.ModNone)
@@ -135,7 +143,7 @@ func TestNamespacePickerActionsAndScrolling(t *testing.T) {
 	if picker.detailView != namespaceRawView || picker.details.GetText(false) != raw {
 		t.Fatal("Ctrl+T did not expose the original description")
 	}
-	mouse(picker.viewToggle, tview.MouseLeftClick)
+	clickAction(tcell.KeyCtrlT)
 	if picker.detailView != namespaceTopologyView || !strings.Contains(picker.details.GetText(false), "bind · after") {
 		t.Fatal("the view button did not restore the topology")
 	}
@@ -155,7 +163,7 @@ func TestNamespacePickerActionsAndScrolling(t *testing.T) {
 	if len(picker.visible) != 2 || picker.list.GetItemCount() != 2 || picker.list.GetCurrentItemIndex() != 1 {
 		t.Fatal("grouping hid a PID or changed selection")
 	}
-	mouse(picker.groupToggle, tview.MouseLeftClick)
+	clickAction(tcell.KeyCtrlG)
 	if picker.grouping || len(picker.groups) != 0 || picker.list.GetCurrentItemIndex() != 1 {
 		t.Fatal("ungrouping did not retain the selected PID")
 	}
@@ -173,9 +181,18 @@ func TestNamespacePickerActionsAndScrolling(t *testing.T) {
 	key(tcell.KeyCtrlT)
 	picker.comparing = false
 	picker.selected = &processIdentity{pid: "2"}
-	mouse(picker.actions[1], tview.MouseLeftClick)
+	clickAction(tcell.KeyF4)
 	if !picker.confirming || ui.GetFocus() != picker.service {
 		t.Fatal("narrow footer Attach did not open the confirmation")
+	}
+	draw(3)
+	key(tcell.KeyF4)
+	if !picker.confirming || picker.cancelLoad != nil {
+		t.Fatal("shrinking the prompt allowed a hidden confirmation")
+	}
+	draw(22)
+	if ui.GetFocus() != picker.service || !picker.confirming {
+		t.Fatal("resizing lost the attachment prompt or focus")
 	}
 	registered := exportregistry.Record{Endpoint: "/srv/registered", TargetPID: 2, Root: "/registered-root"}
 	picker.showExports([]exportregistry.Record{
@@ -219,11 +236,11 @@ func TestNamespacePickerActionsAndScrolling(t *testing.T) {
 	if name, _ := app.pages.GetFrontPage(); name != namespacePage {
 		t.Fatalf("F10 escaped the modal to %s", name)
 	}
-	mouse(picker.actions[2], tview.MouseLeftClick)
+	clickAction(tcell.KeyCtrlL)
 	if !strings.Contains(picker.status.GetText(true), "already active") {
 		t.Fatal("narrow footer Local did not dispatch its action")
 	}
-	mouse(picker.actions[3], tview.MouseLeftClick)
+	clickAction(tcell.KeyEscape)
 	if ui.GetFocus() != pane || explorer.active != nil || explorer.picker != nil {
 		t.Fatal("exit did not restore pane focus and the original context")
 	}

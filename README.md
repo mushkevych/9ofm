@@ -15,6 +15,26 @@ To start up
 Both panes start at `/` by default. A positional path sets both panes, and
 `-a` and `-b` override the left and right panes respectively.
 
+Graphite is the default theme. Headers and function-key bars use white on
+dark teal where supported and black on turquoise in native 9front `vt`.
+Other indexed palettes use a high-contrast fallback. The active pane has
+a turquoise selection and a `>` path marker. Monochrome terminals use
+text markers and selection attributes.
+
+The minimum supported terminal size is **80 columns × 36 rows**. Use
+**120 × 48** for the reference layout, which usually fits Name, Size,
+Permission, and UID:GID in both panes. The status line shows the selected
+entry’s exact size and metadata. At smaller sizes, the UI compacts the footer
+and keeps keyboard shortcuts available. In 9front rio or Drawterm, size a
+window for `vt -xbr` and check its cell dimensions with `echo $COLS $LINES`
+in the `vt` shell before launching 9ofm. 9ofm follows the reported size as
+the window changes.
+
+![Graphite file manager in native 9front vt](agentic_knowledge/screenshots/graphite-file-manager.png)
+
+[View the read-only viewer in native 9front vt](agentic_knowledge/screenshots/graphite-viewer.png).
+Both images were captured from native 9front `vt -xbr` in rio.
+
 On 9front, use paths visible under `/` in your current namespace. To browse a
 device tree by its `#` name, bind it to a directory first and open that directory.
 
@@ -177,7 +197,9 @@ See [publishing and browsing an export](agentic_knowledge/namespace_explorer.md#
 for startup and cleanup details.
 See [Drawterm setup](agentic_knowledge/drawterm_setup.md) for the macOS connection.
 See [viewer and editor validation](agentic_knowledge/viewer_editor_validation.md) for tested
-terminal capabilities and outstanding runtime checks.
+prior terminal capabilities and outstanding runtime checks.
+See [Graphite validation](agentic_knowledge/ui_refinement_validation.md) for
+the UI geometry, color, and native 9front results.
 
 ## Development checks
 
@@ -209,21 +231,26 @@ GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/model.test ./commander/mod
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/fileops.test ./fileops
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/export.test ./cmd/9ofm-export
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/registry.test ./internal/exportregistry
+GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/view.test ./commander/view
+GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/terminal.test .
 ```
 
-Transfer the six binaries to a disposable directory on 9front AMD64.
-Run them there from `rc` so the namespace tests exercise native mounts,
-export helpers, and filesystem semantics. The fileops tests start a disposable
-`/bin/ramfs` mount and unmount it after the move checks.
+Transfer the eight binaries and the `commander/view/testdata` directory to a
+disposable directory on 9front AMD64. Keep the case of the golden filenames
+in `testdata`. Run the binaries there from `rc` so the namespace tests
+exercise native mounts, export helpers, and filesystem semantics. The fileops
+tests start a disposable `/bin/ramfs` mount and unmount it after the move checks.
 
 ```rc
-chmod +x commander.test controller.test model.test fileops.test export.test registry.test
+chmod +x commander.test controller.test model.test fileops.test export.test registry.test view.test terminal.test
 ./commander.test -test.v -test.timeout 90s
 ./controller.test -test.v -test.timeout 90s
 ./model.test -test.v -test.timeout 90s
 ./fileops.test -test.v -test.timeout 90s
 ./export.test -test.v -test.timeout 90s
 ./registry.test -test.v -test.timeout 90s
+./view.test -test.v -test.timeout 90s
+./terminal.test -test.v -test.timeout 90s
 ```
 
 Record host coverage and native test results separately in the

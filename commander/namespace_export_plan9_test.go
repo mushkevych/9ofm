@@ -15,6 +15,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/gdamore/tcell/v3/vt"
 	"github.com/mushkevych/9ofm/commander/model"
+	"github.com/mushkevych/9ofm/commander/view"
 	"github.com/mushkevych/9ofm/internal/exportregistry"
 )
 
@@ -168,7 +169,7 @@ func testNamespaceAttachmentFileCommands(t *testing.T, identity processIdentity,
 	mounts := t.TempDir()
 	t.Setenv("TMPDIR", mounts)
 	explorer := &namespaceExplorer{
-		app: app, header: tview.NewButton(""), headerRoot: tview.NewButton(""),
+		app: app, header: tview.NewButton(""),
 	}
 	pickerCtx, closePicker := context.WithCancel(context.Background())
 	defer closePicker()
@@ -241,7 +242,7 @@ func testNamespaceAttachmentFileCommands(t *testing.T, identity processIdentity,
 	} {
 		app.tviewApp.SetFocus(pane)
 		row := 2
-		for row < pane.GetRowCount() && string(pane.GetCell(row, 3).Text) != "marker" {
+		for row < pane.GetRowCount() && string(pane.GetCell(row, 0).Text) != "marker" {
 			row++
 		}
 		if row == pane.GetRowCount() {
@@ -252,8 +253,8 @@ func testNamespaceAttachmentFileCommands(t *testing.T, identity processIdentity,
 			for _, mouse := range []bool{false, true} {
 				if mouse {
 					app.pages.Draw(screen)
-					x, y, w, _ := app.BottomRow.GraphicElement().GetRect()
-					clickFileOperation(app, x+(2*int(key-tcell.KeyF2)+1)*w/18, y)
+					x, y, w, _ := app.BottomRow.GraphicElement().(*view.ActionBar).ActionRect(key)
+					clickFileOperation(app, x+w/2, y)
 				} else {
 					fileOperationKey(app, key)
 				}

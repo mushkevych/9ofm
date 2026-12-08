@@ -60,7 +60,7 @@ func TestEditorPageViewportAndFooter(t *testing.T) {
 	if got := row(2, 3, 20); got != "fourth line" {
 		t.Fatalf("scrolled viewport = %q", got)
 	}
-	if got := row(2, 6, 9); got != "F10: EXIT" {
+	if got := row(2, 6, 20); got != "F10 Exit" {
 		t.Fatalf("footer after scrolling = %q", got)
 	}
 	if got := row(2, 7, 1); got != "#" {
@@ -69,7 +69,7 @@ func TestEditorPageViewportAndFooter(t *testing.T) {
 
 	page.SetRect(2, 2, 4, 2)
 	page.Draw(screen)
-	if got := row(2, 3, 4); got != "EXIT" {
+	if got := row(2, 3, 4); got != "Exit" {
 		t.Fatalf("narrow footer = %q", got)
 	}
 	page.SetRect(2, 2, 1, 1)
@@ -120,8 +120,9 @@ func TestFileViewerSearchAndReadOnlyInput(t *testing.T) {
 	checkLine(2)
 
 	// Click visible Search, Next, and Previous buttons.
-	for i, button := range []*tview.Button{viewer.searchButton, viewer.nextButton, viewer.prevButton} {
-		x, y, _, _ := button.GetRect()
+	for i, slot := range viewer.bar.slots[:3] {
+		x := slot.x
+		_, y, _, _ := viewer.bar.GetRect()
 		event := tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone)
 		if consumed, _ := viewer.MouseHandler()(tview.MouseLeftClick, event, focus); !consumed {
 			t.Fatalf("footer button %d did not handle the click", i)
@@ -194,7 +195,7 @@ func TestFileSyntaxAndGoToLine(t *testing.T) {
 		t.Fatalf("F5 cursor line = %d, top = %d", got+1, page.viewport.view.Topline)
 	}
 	input = "2"
-	x, y, _, _ := page.gotoButton.GetRect()
+	x, y, _, _ := page.bar.ActionRect(tcell.KeyF5)
 	event := tcell.NewEventMouse(x, y, tcell.ButtonNone, tcell.ModNone)
 	if consumed, _ := page.MouseHandler()(tview.MouseLeftClick, event, focus); !consumed || page.viewport.view.Cursor.Y != 1 {
 		t.Fatal("GOTO click did not jump to line 2")
@@ -265,4 +266,66 @@ func BenchmarkViewerNearLimit(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestEditorChromePreservesStateAcrossResize(t *testing.T) {
+	terminal := vt.NewMockTerm(vt.MockOptSize{X: 120, Y: 48})
+	screen, err := tcell.NewTerminfoScreenFromTty(terminal, tcell.OptColors(16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(screen.Fini)
+
+	path := "/" + strings.Repeat("長い/", 40) + "main.go"
+	page, err := NewFileEditor(path, "first\nneedle\nlast\n", func(_ string, submit func(string)) {
+		submit("needle")
+	}, nil, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	focus := func(p tview.Primitive) { p.Focus(nil) }
+	page.Focus(focus)
+	page.SetRect(0, 0, 120, 48)
+	if err := page.viewport.paste("unsaved "); err != nil {
+		t.Fatal(err)
+	}
+	page.viewport.updateDirty()
+	page.bar.HandleKey(tcell.KeyF3)
+	page.setStatus(strings.Repeat("message ", 30), warning)
+	before := string(page.EditedBytes())
+	cursor := page.viewport.view.Cursor
+	location, selection := cursor.Loc, cursor.CurSelection
+	var saves int
+	page.SetSaveAction(func() { saves++ }, os.ErrPermission)
+	for _, size := range [][2]int{{120, 48}, {80, 36}, {60, 20}, {1, 1}, {0, 0}, {120, 48}} {
+		w, h := size[0], size[1]
+		page.SetRect(0, 0, w, h)
+		page.Draw(screen)
+		if w >= 80 {
+			header := screenRow(screen, 0, w)
+			status := screenRow(screen, h-2, w)
+			footer := screenRow(screen, h-1, w)
+			if !strings.HasPrefix(header, "EDIT [MOD]") || !strings.HasSuffix(strings.TrimSpace(header), "main.go") ||
+				!strings.Contains(status, "Ln 2/4  Col 7") || !strings.Contains(footer, "F10 Exit") {
+				t.Fatalf("at %v: header %q, status %q, footer %q", size, header, status, footer)
+			}
+		}
+	}
+	page.bar.HandleKey(tcell.KeyF2)
+	if string(page.EditedBytes()) != before || cursor.Loc != location || cursor.CurSelection != selection ||
+		page.query != "needle" || !page.Dirty() || saves != 0 {
+		t.Fatal("resize or disabled save changed editor state")
+	}
+}
+
+func screenRow(screen tcell.Screen, y, width int) string {
+	var row strings.Builder
+	for x := 0; x < width; x++ {
+		cell, _, _ := screen.Get(x, y)
+		row.WriteString(cell)
+	}
+	return row.String()
 }

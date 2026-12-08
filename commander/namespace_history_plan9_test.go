@@ -44,7 +44,7 @@ func TestNamespaceHistoryServiceIdentity(t *testing.T) {
 }
 
 func TestNamespaceHeaderLabels(t *testing.T) {
-	e := &namespaceExplorer{header: tview.NewButton(""), headerRoot: tview.NewButton("")}
+	e := &namespaceExplorer{header: tview.NewButton("")}
 	e.updateHeader()
 	if !strings.Contains(e.header.GetLabel(), "Current namespace") {
 		t.Fatal("local context is unlabeled")
@@ -52,14 +52,14 @@ func TestNamespaceHeaderLabels(t *testing.T) {
 	e.active = &namespaceExport{}
 	e.activePID, e.activeEndpoint = "42", "/srv/example"
 	e.updateHeader()
-	if e.headerRoot.GetLabel() != "Root / · /srv/example" ||
+	if !strings.Contains(e.header.GetLabel(), "Root / · /srv/example") ||
 		!strings.Contains(e.header.GetLabel(), "PID 42 unverified") {
 		t.Fatal("manual export identity or logical root is missing")
 	}
 	e.activeRoot, e.fallback = "/published", "B reset to /"
 	e.readError = errors.New("connection closed")
 	e.updateHeader()
-	if e.headerRoot.GetLabel() != "B reset to / · Claimed root /published · /srv/example" ||
+	if !strings.Contains(e.header.GetLabel(), "B reset to / · Claimed root /published · /srv/example") ||
 		!strings.Contains(e.header.GetLabel(), "9P unavailable") {
 		t.Fatal("export fallback, claimed root, or availability is missing")
 	}

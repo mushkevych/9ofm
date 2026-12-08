@@ -3,6 +3,9 @@ package controller
 import (
 	"fmt"
 	"regexp"
+	"strings"
+
+	"github.com/clipperhouse/displaywidth"
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
@@ -13,15 +16,11 @@ import (
 
 type ViewOptionChangeListener func() error
 
-var diffTypeColor = map[model.DiffType]tcell.Color{
-	model.Added:      tcell.ColorGreen,
-	model.Removed:    tcell.ColorRed,
-	model.Modified:   tcell.ColorYellow,
-	model.Unmodified: tcell.ColorWhite,
-}
-
 // FilePanelController displays a directory within the active filesystem session.
 type FilePanelController struct {
+	theme              view.Theme
+	active             bool
+	tableWidth         int
 	name               string
 	table              *tview.Table
 	filesystem         model.FilesystemSession
@@ -32,13 +31,19 @@ type FilePanelController struct {
 	listeners   []ViewOptionChangeListener
 }
 
-func NewFilePanelController(name string) *FilePanelController {
-	controller := &FilePanelController{name: name}
+func NewFilePanelController(name string, themes ...view.Theme) *FilePanelController {
+	theme := view.Graphite(16)
+	if len(themes) > 0 {
+		theme = themes[0]
+	}
+	controller := &FilePanelController{name: name, theme: theme}
 
 	table := tview.NewTable()
 	table.SetBorders(false)
 	table.SetSeparator('│')
-	table.SetTitle(name + "Table")
+	table.SetScrollBarVisibility(tview.ScrollBarNever)
+	table.SetBordersColor(theme.InactiveBorder.GetForeground())
+	table.SetDrawFunc(controller.drawPaneHeader)
 	table.SetFixed(1, 0)
 	table.SetSelectable(true, false)
 
@@ -48,10 +53,8 @@ func NewFilePanelController(name string) *FilePanelController {
 			return
 		}
 
-		FILE_NAME_COLUMN_INDEX := 3
 		selectedFileName := ".."
-		cellText := string(table.GetCell(row, FILE_NAME_COLUMN_INDEX).Text)
-		if cellText == ".." {
+		if fileNode.AbsPath() == controller.GetPwd() && fileNode.Parent != nil {
 			selectedFileName = fileNode.Name
 			fileNode = fileNode.Parent
 		}
@@ -62,8 +65,8 @@ func NewFilePanelController(name string) *FilePanelController {
 
 		newSelectedRow := 1
 		for rowIdx := 1; rowIdx < table.GetRowCount(); rowIdx++ {
-			cellText = string(table.GetCell(rowIdx, FILE_NAME_COLUMN_INDEX).Text)
-			if cellText == selectedFileName {
+			node, _ := table.GetCell(rowIdx, 0).Reference.(*model.FileNode)
+			if node != nil && node.Name == selectedFileName {
 				newSelectedRow = rowIdx
 				break
 			}
@@ -99,6 +102,7 @@ func NewFilePanelController(name string) *FilePanelController {
 	})
 
 	controller.table = table
+	controller.SetActive(false)
 	return controller
 }
 
@@ -185,27 +189,45 @@ func (c *FilePanelController) renderTable() {
 	table := c.table
 
 	table.Clear()
-	headerColumns := []string{"Permission", "UID:GID", "Size", "Name"}
-	for idx, columnName := range headerColumns {
-		tableCell := tview.NewTableCell(columnName)
-		tableCell.SetTextColor(tcell.ColorYellow)
-		tableCell.SetAlign(tview.AlignCenter)
-		table.SetCell(0, idx, tableCell)
+	columns := paneColumns(c.tableWidth)
+	for index, column := range columns {
+		label := displaywidth.TruncateString(column.title, column.width, "")
+		cell := tview.NewTableCell(label + strings.Repeat(" ", column.width-displaywidth.String(label)))
+		cell.SetStyle(c.theme.ColumnHeader)
+		cell.SetSelectable(false)
+		cell.SetMaxWidth(column.width)
+		cell.SetAlign(column.align)
+		table.SetCell(0, index, cell)
 	}
 
-	rows, fileNodes := c.ftv.ModelTree.StringArrayBetween(0, c.ftv.ModelTree.VisibleSize())
-
-	for idxRow, row := range rows {
-		for idxCol, col := range row {
-			fileNode := fileNodes[idxRow]
-			cellTextColor := diffTypeColor[fileNode.Data.DiffType]
-
-			tableCell := tview.NewTableCell(col)
-			tableCell.SetTextColor(cellTextColor)
-			tableCell.SetAlign(tview.AlignLeft)
-			tableCell.SetReference(fileNode)
-
-			table.SetCell(idxRow+1, idxCol, tableCell)
+	rows, nodes := c.ftv.ModelTree.StringArrayBetween(0, c.ftv.ModelTree.VisibleSize())
+	for index, raw := range rows {
+		node := nodes[index]
+		name, size := raw[3], raw[2]
+		if node.IsDir() {
+			size = "DIR"
+			name += "/"
+		}
+		values := [4]string{name, size, node.Data.FileInfo.Mode.String(), raw[1]}
+		for i, column := range columns {
+			cell := tview.NewTableCell(tview.Escape(view.SingleLine(values[i])))
+			style := c.theme.Metadata
+			if i == 0 {
+				style = c.theme.Content
+				switch node.Data.DiffType {
+				case model.Added:
+					style = c.theme.Success
+				case model.Removed:
+					style = c.theme.Error
+				case model.Modified:
+					style = c.theme.Warning
+				}
+			}
+			cell.SetStyle(style)
+			cell.SetAlign(column.align)
+			cell.SetMaxWidth(column.width)
+			cell.SetReference(node)
+			table.SetCell(index+1, i, cell)
 		}
 	}
 
@@ -286,4 +308,94 @@ func (c *FilePanelController) SetVisible(visible bool) error {
 
 func (c *FilePanelController) GraphicElement() GraphicElement {
 	return c.table
+}
+
+func (c *FilePanelController) SetActive(active bool) {
+	c.active = active
+	style := c.theme.InactiveSelection
+	if active {
+		style = c.theme.ActiveSelection
+	}
+	c.table.SetSelectedStyle(style.GetForeground(), style.GetBackground(), style.GetAttributes())
+}
+
+type paneColumn struct {
+	title        string
+	width, align int
+}
+
+func paneColumns(width int) []paneColumn {
+	columns := []paneColumn{
+		{"Name", 16, tview.AlignLeft},
+		{"Size", 9, tview.AlignRight},
+		{"Permission", 12, tview.AlignLeft},
+		{"UID:GID", 18, tview.AlignLeft},
+	}
+	if width <= 0 {
+		return columns
+	}
+	used := 0
+	for i, column := range columns {
+		used += column.width
+		if i > 0 {
+			used++
+		}
+	}
+	for used > width && len(columns) > 2 {
+		used -= columns[len(columns)-1].width + 1
+		columns = columns[:len(columns)-1]
+	}
+	if width <= columns[1].width+1 {
+		return []paneColumn{{"Name", width, tview.AlignLeft}}
+	}
+	columns[0].width += width - used
+	return columns
+}
+
+func (c *FilePanelController) drawPaneHeader(screen tcell.Screen, x, y, width, height int) (int, int, int, int) {
+	if c.tableWidth != width {
+		c.tableWidth = width
+		if c.ftv != nil {
+			c.renderTable()
+		}
+	}
+	style, marker := c.theme.InactiveBorder, "  "
+	if c.active {
+		style, marker = c.theme.ColumnHeader, "> "
+	}
+	pane := "A"
+	if c.name == "betaFilePanel" {
+		pane = "B"
+	}
+	label := marker + pane + ": "
+	if c.ftv != nil {
+		label += view.FitSuffix(view.SingleLine(c.GetPwd()), width-displaywidth.String(label))
+	}
+	view.DrawLine(screen, x, y, width, label, style)
+	return x, y + 1, width, max(0, height-1)
+}
+
+func (c *FilePanelController) SelectionDetails(width int) string {
+	node := c.GetSelectedFileNode()
+	if node == nil {
+		return ""
+	}
+	name := node.Name
+	if node.AbsPath() == c.GetPwd() {
+		name = ".."
+	}
+	info := node.Data.FileInfo
+	size := fmt.Sprintf("%d bytes", info.Size)
+	if info.IsDir() {
+		size = "DIR"
+	}
+	details := fmt.Sprintf("%s | %s:%s | %s", size, info.Uid, info.Gid, info.Mode)
+	if info.Err != nil {
+		details = "Metadata unavailable: " + info.Err.Error()
+	}
+	nameWidth := min(width/2, width-displaywidth.String(view.SingleLine(details))-3)
+	if nameWidth <= 0 {
+		return details
+	}
+	return view.FitSuffix(view.SingleLine(name), nameWidth) + " | " + details
 }
