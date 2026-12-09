@@ -91,6 +91,7 @@ func (app *Application) openFileSearch() {
 	}
 	dialog := view.NewDialog(app.theme, app.theme.Content)
 	dialog.SetTitle("File Search")
+	dialog.SetText("Match names. Enter in either text field starts the search. Esc closes this form.")
 	form := dialog.GetForm()
 	form.AddInputField("Search in", query.Root, 0, nil, nil)
 	form.AddInputField("Name pattern", query.Pattern, 0, nil, nil)
@@ -356,6 +357,10 @@ func (app *Application) updateResultsSummary() {
 	status := fmt.Sprintf(" %s · %d matches · %d dirs · %d entries · %d errors · %s",
 		s.Status, len(r.Results), r.ScannedDirectories, r.ScannedEntries, r.ErrorCount,
 		end.Sub(s.Started).Truncate(time.Second))
+	if s.Status == controller.SearchCancelling {
+		status = fmt.Sprintf(" Cancelling · Waiting for filesystem · %d matches · %d dirs · %d entries · %d errors",
+			len(r.Results), r.ScannedDirectories, r.ScannedEntries, r.ErrorCount)
+	}
 	if r.PolicySkips+r.CycleSkips > 0 {
 		status += fmt.Sprintf(" · %d excluded · %d cycles", r.PolicySkips, r.CycleSkips)
 	}

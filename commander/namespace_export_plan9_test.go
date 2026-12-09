@@ -3,10 +3,12 @@ package commander
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
 	"github.com/gdamore/tcell/v3/vt"
+	"github.com/mushkevych/9ofm/commander/controller"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
 	"github.com/mushkevych/9ofm/filesearch"
@@ -168,6 +171,12 @@ func TestNamespaceExportHelper(t *testing.T) {
 			app.BetaPanel.GetSelectedFileNode().AbsPath() != "/right/nested" {
 			t.Fatal("Enter did not locate the directory in the attached pane")
 		}
+		if err := app.switchFilesystem(model.NewLocalFilesystemSession(), root, root); err != nil {
+			t.Fatal(err)
+		}
+		if app.searches.Session() != nil || app.fileSearch.results != nil {
+			t.Fatal("detaching the live 9P context retained its results")
+		}
 	})
 	t.Run("superseded attachment and mutation guards", func(t *testing.T) {
 		testNamespaceAttachmentFileCommands(t, identity, service, root)
@@ -187,6 +196,115 @@ func TestNamespaceExportHelper(t *testing.T) {
 		t.Fatalf("restore after replacing directory with file, fallback %v: %v", fallback, err)
 	}
 
+	t.Run("cancel a blocked 9P request", func(t *testing.T) {
+		endpoint, relay, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer endpoint.Close()
+		defer relay.Close()
+		throttledService := service + "-throttled"
+		post, err := os.OpenFile(throttledService, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.Remove(throttledService)
+		_, err = fmt.Fprint(post, endpoint.Fd())
+		if closeErr := post.Close(); err != nil || closeErr != nil {
+			t.Fatalf("post throttled service: %v, %v", err, closeErr)
+		}
+		upstream, exportSide, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer upstream.Close()
+		proxyExporter := exec.Command("/bin/exportfs", "-R", "-r", root)
+		proxyExporter.SysProcAttr = &syscall.SysProcAttr{Rfork: syscall.RFNOTEG}
+		proxyExporter.Stdin, proxyExporter.Stdout, proxyExporter.Stderr = exportSide, exportSide, os.Stderr
+		err = proxyExporter.Start()
+		_ = exportSide.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			killNamespaceGroup(proxyExporter.Process)
+			_ = proxyExporter.Wait()
+		}()
+		var hold atomic.Bool
+		arrived, release := make(chan struct{}), make(chan struct{})
+		defer close(release)
+		go func() {
+			buffer := make([]byte, 64*1024)
+			for {
+				n, err := relay.Read(buffer)
+				if err != nil {
+					return
+				}
+				if hold.Load() {
+					close(arrived)
+					<-release
+					return
+				}
+				if _, err := upstream.Write(buffer[:n]); err != nil {
+					return
+				}
+			}
+		}()
+		go io.Copy(relay, upstream)
+
+		blocked, err := open(throttledService)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocked.timeout = time.Second
+		hold.Store(true)
+
+		updates := make(chan func(), 1)
+		search := controller.NewFileSearchController(func(update func()) { updates <- update })
+		defer search.Close()
+		session := model.NewPlan9DirectorySession(blocked)
+		query := filesearch.Query{Root: "/", Pattern: "*", IncludeFiles: true}
+		start := time.Now()
+		if err := search.Start(session, "alpha", query, nil); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.After(5 * time.Second)
+		select {
+		case <-arrived:
+		case <-deadline:
+			t.Fatal("9P request did not reach the relay")
+		}
+		select {
+		case update := <-updates:
+			update()
+		case <-deadline:
+			t.Fatal("no UI update while the 9P server was stopped")
+		}
+		if search.Session().Status != controller.SearchRunning || len(blocked.exchangeGate) != 1 {
+			t.Fatalf("expected an in-flight request: %+v", search.Session())
+		}
+		cancelled := time.Now()
+		search.Cancel()
+		if search.Session().Status != controller.SearchCancelling {
+			t.Fatalf("cancellation did not wait for the 9P exchange: %+v", search.Session())
+		}
+		for search.Session().Status == controller.SearchCancelling {
+			select {
+			case update := <-updates:
+				update()
+			case <-deadline:
+				t.Fatal("9P timeout did not release the search")
+			}
+		}
+		report := search.Session()
+		if report.Status != controller.SearchCancelled || report.Err == nil ||
+			!strings.Contains(report.Err.Error(), "9P export timed out") {
+			t.Fatalf("blocked search: %+v", report)
+		}
+		t.Logf("9P exchange timeout %v, first UI update %v, cancel to terminal update %v",
+			blocked.timeout, cancelled.Sub(start), time.Since(cancelled))
+	})
+
 	if err := identity.validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -196,8 +314,9 @@ func TestNamespaceExportHelper(t *testing.T) {
 	if err := identity.validate(); err == nil {
 		t.Fatal("exited process retained a valid identity")
 	}
-	if _, err := second.ReadDir("."); err == nil {
-		t.Fatal("disconnected export remained readable")
+	query := filesearch.Query{Root: "/", Pattern: "*", IncludeFiles: true}
+	if report, err := session.Search(query); err == nil || report.Complete || len(report.Results) != 0 {
+		t.Fatalf("search against disconnected export: %+v, %v", report, err)
 	}
 }
 

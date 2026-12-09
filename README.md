@@ -113,12 +113,29 @@ entries, and system or device trees. Press **Enter** in the root or pattern
 field or choose **Start Search**. The full-width results panel updates as
 matches arrive.
 
-In results, **F9 Sort** changes the order, and **Left/Right** scroll long
-paths. **Esc** requests cancellation while searching. **F10 Back** returns
-to the file manager and leaves the search running. Use **F9 Results** in
-the file manager or **Ctrl+F11** where the terminal supports it to reopen
-the last results. Starting another search from the results panel brings
-back the previous query.
+In results, **Enter** locates the current entry in its originating pane.
+**F3 View** and **F4 Edit** open that entry. **F9 Sort** changes the order,
+and **Left/Right** scroll long paths. **F10 Back** returns to the file
+manager and leaves the search running. Use **F9 Results** in the file
+manager to reopen it, including in 9front `vt` and Drawterm. **Ctrl+F11**
+also works if the terminal sends that combination. **F11 Search** from
+results reopens the previous query.
+
+**Insert** toggles the current row's mark and **Ctrl+A** marks the results
+received so far. **F2 Rename** applies to one entry. **F5 Copy**, **F6 Move**,
+and **F8 Delete** act on marked entries, or on the current row when nothing
+is marked. Copy and Move default to the opposite pane. File changes require
+the search to finish or cancel first. Attached read-only 9P contexts allow
+locating and viewing. Detaching the context discards its results.
+
+**Esc** requests cancellation and keeps the results already received.
+The UI shows **Cancelling** until the current filesystem request returns.
+A blocked native namespace call can leave cancellation pending indefinitely.
+The attached 9P helper times out after 10 seconds per active request and
+shares its request queue with pane reads. Its directory listing is read in
+full before search limits apply. Search retains up to 100,000 matches and
+stops at one million entries or 100,000 directories. Paths deeper than 128
+levels below the root are pruned.
 
 ## Moving files
 

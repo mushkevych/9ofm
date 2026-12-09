@@ -36,7 +36,7 @@ type SearchSession struct {
 }
 
 const (
-	searchBatchSize      = 128
+	searchBatchSize      = 1024
 	searchUpdateInterval = 100 * time.Millisecond
 )
 

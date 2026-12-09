@@ -191,3 +191,102 @@ entries. The shell verified the copied contents and empty source directory.
 Physical key delivery in graphical vt and Drawterm remains unverified.
 
 Implementation commit: `d081192`.
+
+## Increment 7 — Native 9front validation and performance
+
+The result queue holds 1,024 rows and still publishes at most one pending
+UI update on the 100 ms cadence. With the previous 128-row queue, a fast
+backend could deliver only about 1,280 matches per second. Cancellation
+continues to release a worker waiting to enqueue a row. The results status
+now shows when cancellation is waiting on the filesystem.
+
+The native model suite mounts a disposable `ramfs`, binds one directory
+over a mount point, appends a second directory to the union and binds the
+first directory at another path. It verifies that a duplicate name resolves
+to the visible upper entry, distinct aliases remain searchable, and a bind
+back to an ancestor is skipped. The native commander suite opens a live
+read-only `exportfs` attachment, exercises result actions and verifies
+invalidation on switching back to the local namespace. It checks both a
+missing service and search after an exporter exits.
+
+A separate native 9P relay allows mount negotiation to complete and then
+holds the first search request. With the exchange timeout shortened to
+1 second for the test, the first controller update arrived at about
+101 ms. Cancelling at that point kept the worker in Cancelling for about
+900 ms, until the helper timed out. Production attached 9P exchanges time
+out after 10 seconds once they acquire the helper's request gate. Pane
+reads share that gate. A blocked system call on a native mount in the local
+namespace has no search-imposed deadline. The UI can still handle input
+while the worker waits. Another search cannot start until that worker exits.
+
+### Performance reproduction
+
+The guest ran the AMD64 9front kernel dated July 30, 2026 with bootfs
+fingerprint `0368af54765999c0feb827d1038ac2c575379162`. QEMU 11.1.3 used
+TCG, one virtual CPU and 768 MiB RAM on Apple Silicon macOS 26.6.2.
+The binaries were cross-compiled with Go 1.27.4. The fixture is a recursive
+glob `*` over empty files in a disposable local `ramfs`, with at most
+512 files per directory. Fixture creation is outside the reported search
+time. Compile on the host and run the test in the guest with the following
+commands, using a fresh mount per invocation.
+
+```sh
+GOOS=plan9 GOARCH=amd64 go test -c -o controller.test ./commander/controller
+```
+
+```rc
+mkdir /tmp/search-perf
+ramfs -m /tmp/search-perf
+9OFM_SEARCH_PERF_ROOT=/tmp/search-perf 9OFM_SEARCH_PERF_FILES=100001 ./controller.test -test.run TestNativeSearchPerformance -test.v -test.timeout 6m
+unmount /tmp/search-perf
+```
+
+The probe uses the native search worker and renders actual result rows in
+discovery order to tcell's in-memory terminal at 80×36 and 120×48. It
+measures elapsed time through the final UI update, the longest batch update
+plus draw, delay servicing a 25 ms ticker, and cancellation after the first
+visible batch. Heap figures are the maximum sampled Go heap increase and
+the increase retained after GC. They exclude kernel and ramfs memory,
+physical terminal painting and the process's total resident memory.
+
+| Queue | Files | Grid | Elapsed | Results/s | First results | Longest update + draw | Max tick delay | Cancel to final UI update | Sampled / retained heap |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 | 12,000 | 80×36 | 9.35 s | 1,284 | 105 ms | 3.4 ms | 23.4 ms | 1.3 ms | 6.17 / 3.49 MiB |
+| 128 | 12,000 | 120×48 | 9.36 s | 1,282 | 103 ms | 4.0 ms | 29.2 ms | 1.3 ms | 6.44 / 3.45 MiB |
+| 1,024 | 12,000 | 80×36 | 6.05 s | 1,983 | 107 ms | 2.9 ms | 37.8 ms | 1.6 ms | 6.40 / 3.49 MiB |
+| 1,024 | 12,000 | 120×48 | 6.06 s | 1,980 | 107 ms | 1.2 ms | 27.1 ms | 1.6 ms | 5.63 / 3.45 MiB |
+| 1,024 | 100,001 | 80×36 | 52.71 s | 1,897 | 203 ms | 3.9 ms | 75.9 ms | 1.3 ms | 45.48 / 28.88 MiB |
+| 1,024 | 100,001 | 120×48 | 53.52 s | 1,868 | 115 ms | 9.9 ms | 73.1 ms | 2.7 ms | 45.16 / 28.88 MiB |
+
+Both 100,001-file runs reported Limited and retained exactly 100,000
+matches after scanning 100,197 entries. The attached 9P helper still
+reads a complete directory listing before the traversal budget can stop
+processing it.
+
+### Graphical and regression validation
+
+Graphical 9front `vt -xbr` in rio and Cocoa Drawterm connected to a
+disposable 9front CPU guest both exercised F11, Enter to search and locate,
+F9 Sort, F10 Back, F9 Results, Insert, Ctrl+A, Viewer, Editor, and the four
+file-operation shortcuts. Both used the stock `unicode.8x13.font`, with
+rio rectangles `5 5 670 490` for 80×36 and `5 5 990 646` for 120×48.
+The source pane contained two regular files named `one` and `two` with
+contents `needle\n` and `second\n`. The destination pane started empty.
+
+The direct rio session used QEMU USB keyboard events. Drawterm used a
+temporary Cocoa harness that posted key events, including Control
+transitions, to the client and captured its framebuffer. The Drawterm
+guest published the exact dimensions from vt. Both paths left the
+commander visible on Ctrl+F11, and F9 reopened results with both marks
+intact. Physical keyboard delivery and host keyboard remapping remain
+unverified. [Drawterm client source](https://github.com/rcarmo/drawterm)
+
+Drawterm confirmed the four mutations at both sizes. A guest shell
+verified that Rename changed `two` to `twor`, Copy preserved its contents,
+Move transferred `one` and its contents, and Delete left the source empty.
+The native serial smoke at both sizes separately verified directory batch
+copy and deletion by checking the destination contents and empty source.
+
+The host race suite, Plan 9 AMD64 cross-build, all eight native package
+suites and the root native terminal suite passed. The 12,000-file and
+100,001-file performance probes passed at both terminal sizes.
