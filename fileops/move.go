@@ -60,6 +60,12 @@ func moveWith(ctx context.Context, r Request, ops movePrimitives) (Result, error
 		return Result{}, r.failure(PhaseValidate, err)
 	}
 
+	if runtime.GOOS == "plan9" && sameParent && from.path != to.path {
+		// Two unions can report the same first directory and still resolve
+		// their children differently. Rewriting the target is unsafe.
+		return Result{}, r.failure(PhaseRename, fmt.Errorf("cannot move between distinct paths to the same Plan 9 directory %q and %q: %w",
+			from.path, to.path, errors.ErrUnsupported))
+	}
 	if err := errors.Join(from.check(), to.check(), checkSource(r.Source, r.ExpectedSource, os.Lstat), ctx.Err()); err != nil {
 		return Result{}, r.failure(PhaseRename, err)
 	}
@@ -75,6 +81,13 @@ func moveWith(ctx context.Context, r Request, ops movePrimitives) (Result, error
 	}
 	err = ops.rename(r.Source, target)
 	if err == nil {
+		if runtime.GOOS == "plan9" {
+			if err := checkSource(r.Destination, r.ExpectedSource, os.Lstat); err != nil {
+				return Result{Changed: true}, r.failure(PhaseVerify, fmt.Errorf(
+					"rename completed but its destination could not be verified; inspect %q and %q: %w",
+					r.Source, r.Destination, err))
+			}
+		}
 		return Result{Changed: true}, nil
 	}
 	if sameParent || (!errors.Is(err, errNativeRelocation) && !isCrossDevice(err)) {

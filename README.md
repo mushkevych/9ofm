@@ -143,6 +143,9 @@ Press `F6` or click **MOVE** to move the selected entry to the other pane.
 The confirmation lets you edit the destination. An occupied destination is
 refused unless it resolves to the same entry. On 9front, moves within the
 same directory use native rename.
+9ofm refuses a move to an absent destination through a different parent
+path when both parents report the same identity. Two 9front unions can
+share a first directory and resolve the rest of their entries differently.
 Moving a regular file to another directory requires enough free space for a
 full copy. 9ofm checks the copy's bytes, permissions, and modification time
 before publishing it, then checks the source again before removing it. If

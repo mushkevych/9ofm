@@ -74,6 +74,56 @@ func TestMovePlan9BindAlias(t *testing.T) {
 	assertMoveData(t, r.Destination, []byte("bound"))
 }
 
+func TestMovePlan9UnionParentsWithSharedFirstLayer(t *testing.T) {
+	stat := func(path string) os.FileInfo {
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	root := t.TempDir()
+	upper, leftLower, rightLower := filepath.Join(root, "upper"), filepath.Join(root, "left-lower"), filepath.Join(root, "right-lower")
+	left, right := filepath.Join(root, "left"), filepath.Join(root, "right")
+	for _, dir := range []string{upper, leftLower, rightLower, left, right} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, union := range [][2]string{{left, leftLower}, {right, rightLower}} {
+		mount, lower := union[0], union[1]
+		if err := syscall.Bind(upper, mount, syscall.MREPL); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := syscall.Unmount("", mount); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := syscall.Bind(lower, mount, syscall.MAFTER); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !os.SameFile(stat(left), stat(right)) {
+		t.Fatal("union parents must report the same first layer")
+	}
+	data := []byte("lower layer")
+	if err := os.WriteFile(filepath.Join(leftLower, "source"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	source, target := filepath.Join(left, "source"), filepath.Join(right, "target")
+	result, err := Move(context.Background(), Request{source, target, stat(source)})
+	if result.Changed || !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("move between unions = %+v, %v", result, err)
+	}
+	assertMoveData(t, source, data)
+	for _, name := range []string{target, filepath.Join(leftLower, "target")} {
+		if _, err := os.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("unexpected destination %q: %v", name, err)
+		}
+	}
+}
+
 func TestMovePlan9RefusesUnsupportedEntries(t *testing.T) {
 	for _, name := range []string{"append-only", "control"} {
 		t.Run(name, func(t *testing.T) {
