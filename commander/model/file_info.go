@@ -22,6 +22,7 @@ type FileInfo struct {
 	Uid      string // User Id - owner of the file
 	Gid      string // Group Id - owner of the file
 	Err      error  // error discovered while retrieving metadata about this file, such as Insufficient Permission
+	snapshot os.FileInfo
 }
 
 // NewFileInfo extracts the metadata from the info and file contents and generates a new FileInfo object.
@@ -45,6 +46,7 @@ func NewFileInfo(fqfp string, info os.FileInfo, err error) FileInfo {
 		Uid:      UID,
 		Gid:      GID,
 		Err:      err,
+		snapshot: info,
 	}
 }
 
@@ -54,6 +56,11 @@ func (info *FileInfo) String() string {
 
 func (info *FileInfo) IsDir() bool {
 	return info.Mode.IsDir()
+}
+
+// SameEntry checks that current refers to the entry seen during enumeration.
+func (info *FileInfo) SameEntry(current os.FileInfo) bool {
+	return info.snapshot != nil && os.SameFile(info.snapshot, current)
 }
 
 // Clone clones given FileInfo
@@ -70,6 +77,7 @@ func (info *FileInfo) Clone() *FileInfo {
 		Uid:      info.Uid,
 		Gid:      info.Gid,
 		Err:      info.Err,
+		snapshot: info.snapshot,
 	}
 }
 

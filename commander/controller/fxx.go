@@ -11,6 +11,7 @@ import (
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
+	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
 	"github.com/mushkevych/9ofm/fileops"
 	log "github.com/sirupsen/logrus"
@@ -193,8 +194,9 @@ func (c *FxxController) captureFileOperation(selectEntry bool) (fileOperation, e
 		return fileOperation{}, fmt.Errorf("the selected filesystem is read-only")
 	}
 	path := source.GetPwd()
+	var node *model.FileNode
 	if selectEntry {
-		node := source.GetSelectedFileNode()
+		node = source.GetSelectedFileNode()
 		if node == nil {
 			return fileOperation{}, fmt.Errorf("select a file or directory")
 		}
@@ -210,6 +212,12 @@ func (c *FxxController) captureFileOperation(selectEntry bool) (fileOperation, e
 	info, err := stat(path)
 	if err != nil {
 		return fileOperation{}, fmt.Errorf("check operation source: %w", err)
+	}
+	if node != nil && !node.Data.FileInfo.SameEntry(info) {
+		return fileOperation{}, errors.Join(
+			fmt.Errorf("the selected entry %q changed since the pane was loaded. Review the entry before retrying", path),
+			source.RefreshKeepingSelection(),
+		)
 	}
 	if !selectEntry && !info.IsDir() {
 		return fileOperation{}, fmt.Errorf("the active pane path %q is no longer a directory", path)

@@ -166,6 +166,34 @@ func TestFileOperationsRefuseDestinationCreatedDuringConfirmation(t *testing.T) 
 	}
 }
 
+func TestDeleteRejectsEntryReplacedBeforeConfirmationOpens(t *testing.T) {
+	app, left, _ := operationFixture(t)
+	path := filepath.Join(left, "left-entry")
+	saved := filepath.Join(left, "saved")
+	app.AlphaPanel.GraphicElement().(*tview.Table).Select(2, 0)
+	if err := os.Rename(path, saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := app.BottomRow.F8(); err == nil || !strings.Contains(err.Error(), "changed since the pane was loaded") {
+		t.Fatalf("delete returned %v for a stale pane entry", err)
+	}
+	if page, _ := app.pages.GetFrontPage(); page != mainPage {
+		t.Fatalf("stale entry opened %q", page)
+	}
+	assertOperationFile(t, path, "replacement")
+	assertOperationFile(t, saved, "fixture")
+
+	if err := app.BottomRow.F8(); err != nil {
+		t.Fatalf("delete after pane refresh: %v", err)
+	}
+	pressOperationButton(app, operationModal(t, app).GetButton(1))
+	assertOperationFile(t, path, "replacement")
+}
+
 func TestFileOperationRechecksSourceBeforeConfirmation(t *testing.T) {
 	for _, scenario := range []string{"removed", "replaced", "read-only context", "context changed"} {
 		t.Run(scenario, func(t *testing.T) {
