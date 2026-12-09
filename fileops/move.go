@@ -81,14 +81,7 @@ func moveWith(ctx context.Context, r Request, ops movePrimitives) (Result, error
 	}
 	err = ops.rename(r.Source, target)
 	if err == nil {
-		if runtime.GOOS == "plan9" {
-			if err := checkSource(r.Destination, r.ExpectedSource, os.Lstat); err != nil {
-				return Result{Changed: true}, r.failure(PhaseVerify, fmt.Errorf(
-					"rename completed but its destination could not be verified; inspect %q and %q: %w",
-					r.Source, r.Destination, err))
-			}
-		}
-		return Result{Changed: true}, nil
+		return verifyNativeRename(r)
 	}
 	if sameParent || (!errors.Is(err, errNativeRelocation) && !isCrossDevice(err)) {
 		return Result{}, r.failure(PhaseRename, err)

@@ -331,10 +331,10 @@ func (c *FxxController) renameFile(op fileOperation) {
 		if op.after != nil {
 			return op.refreshResult(target, result, err)
 		}
-		if err != nil || !result.Changed {
+		if !result.Changed {
 			return err
 		}
-		return op.refreshAffected()
+		return errors.Join(err, op.refreshAffected())
 	})
 }
 

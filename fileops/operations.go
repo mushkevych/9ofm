@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 type Request struct {
@@ -132,6 +133,17 @@ func rename(ctx context.Context, r Request, mutate func(string, string) error) (
 	}
 	if err := mutate(r.Source, r.Destination); err != nil {
 		return Result{}, r.failure(PhaseRename, err)
+	}
+	return verifyNativeRename(r)
+}
+
+func verifyNativeRename(r Request) (Result, error) {
+	if runtime.GOOS == "plan9" {
+		if err := checkSource(r.Destination, r.ExpectedSource, os.Lstat); err != nil {
+			return Result{Changed: true}, r.failure(PhaseVerify, fmt.Errorf(
+				"rename completed but its destination could not be verified; inspect %q and %q: %w",
+				r.Source, r.Destination, err))
+		}
 	}
 	return Result{Changed: true}, nil
 }
