@@ -152,3 +152,42 @@ passed at 80×36 and 120×48 with raw keys for F11, F9, F3, F4, F2, F10, and
 Enter. Physical key delivery in graphical vt and Drawterm remains unverified.
 
 Implementation commit: `1499fda`.
+
+## Increment 6 — Multi-selection and file operations
+
+Insert toggles the current result's mark. Ctrl+A marks the current result
+set. Sorting, incoming batches, and page transitions retain marks by path.
+File operations use the marked entries or the current row when there are no
+marks. Enter, Viewer, and Editor continue to use the current row.
+
+F2 renames one result. F5 Copy and F6 Move resolve the default destination
+from the pane opposite the search's originating pane. The existing engine
+handles the original full paths and checks the captured identities and
+filesystem context. A batch copy or move omits children covered by a marked
+directory. Batches reject duplicate destination mappings before mutation,
+keep existing destination entries, and report partial failures. A single
+move retains the explicit Replace confirmation. F8 shares the commander's
+file and empty-directory removal. A batch removes explicitly marked children
+before their parents.
+
+Mutating commands wait until traversal completes or cancellation finishes.
+After a successful operation the panel drops removed paths and rechecks
+renamed entries against the query. It preserves unaffected marks and
+invalidates affected subtrees when the new matches are uncertain. The header
+shows F11 as the way to refresh changed paths in the search root. Partial
+moves preserve source results that still exist when the engine reports which
+entries it removed. Detaching the context dismisses pending search
+confirmations.
+
+Host `go test -race ./...`, the Plan 9 AMD64 cross-build, and all eight
+native 9front suites passed in QEMU. Tests cover marked results across
+sorting and pane transitions, parent/child normalization, duplicate names,
+partial moves, explicit replacement, cancelled removal, stale identities,
+live read-only 9P, context detachment, and traversal guards.
+
+Serial smoke tests at 80×36 and 120×48 exercised Insert and Ctrl+A, batch
+copy of two marked directories, and deletion of four explicitly marked
+entries. The shell verified the copied contents and empty source directory.
+Physical key delivery in graphical vt and Drawterm remains unverified.
+
+Implementation commit: `d081192`.
