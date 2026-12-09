@@ -124,3 +124,31 @@ F9, and F10 sequences to start, reopen, sort, and leave results. Physical
 key delivery in graphical vt and Drawterm remains unverified.
 
 Implementation commit: `c0d3bd2`.
+
+## Increment 5 — Locate, View, and Edit search results
+
+Enter opens the result's containing directory in the originating pane and
+selects the matching file or directory. F3 and F4 use the shared Viewer and
+Editor with the result's full namespace path. All three actions check the
+filesystem context ID and revalidate the search snapshot. Backends with
+native identity use the file identity or Plan 9 device and QID path.
+Other backends compare type, mode, size, and modification time.
+
+Read-only exports allow locating and viewing. The existing Editor rejects
+their files. Closing the Viewer or Editor returns to the same results view
+with its selection and scroll offsets. If the filesystem detached, exit
+returns to the commander. A verified save updates the result using the
+Editor baseline, including the replacement object's identity, and reapplies
+the current sort while keeping the selected result. These checks are
+point-in-time checks and cannot fully exclude concurrent namespace changes.
+
+Host `go test -race ./...`, the Plan 9 AMD64 cross-build, and all eight
+native 9front suites passed in QEMU. Tests cover duplicate basenames,
+directory and file navigation in the originating pane, deleted and replaced
+entries, exact paths shared between local and attached contexts, a live
+read-only 9P attachment, detachment during viewing, and Viewer and Editor
+round trips with restored scroll and updated metadata. Serial smoke tests
+passed at 80×36 and 120×48 with raw keys for F11, F9, F3, F4, F2, F10, and
+Enter. Physical key delivery in graphical vt and Drawterm remains unverified.
+
+Implementation commit: `1499fda`.
