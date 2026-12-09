@@ -7,6 +7,6 @@ import (
 	"os"
 )
 
-func sameDirectory(a, b fs.FileInfo) bool {
+func sameFile(a, b fs.FileInfo) bool {
 	return os.SameFile(a, b)
 }

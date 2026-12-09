@@ -215,6 +215,9 @@ func (app *Application) refreshFileSearch() {
 func (app *Application) installSearchResults() {
 	ui := &app.fileSearch
 	ui.results = view.NewSearchResults(app.theme,
+		view.Action{Key: tcell.KeyEnter, Label: "Enter Locate", Run: app.locateFileSearchResult},
+		view.Action{Key: tcell.KeyF3, Label: "F3 View", Run: func() { app.openFileSearchResult(false) }},
+		view.Action{Key: tcell.KeyF4, Label: "F4 Edit", Run: func() { app.openFileSearchResult(true) }},
 		view.Action{Key: tcell.KeyF9, Label: "F9 Sort", Run: app.openSearchSort},
 		view.Action{Key: tcell.KeyF11, Label: "F11 Search", Run: app.openFileSearch},
 		view.Action{Key: tcell.KeyEscape, Label: "Esc Cancel / Back", ShortLabel: "Esc", Run: app.cancelOrBackSearch},
@@ -224,6 +227,30 @@ func (app *Application) installSearchResults() {
 	app.pages.AddAndSwitchToPage(fileSearchResultsPage, ui.results, true)
 	app.tviewApp.SetFocus(ui.results)
 	app.updateSearchActions()
+}
+
+func (app *Application) locateFileSearchResult() {
+	ui := &app.fileSearch
+	result, ok := ui.results.Selected()
+	if !ok {
+		return
+	}
+	panel := app.AlphaPanel
+	if ui.session.Pane == app.BetaPanel.Name() {
+		panel = app.BetaPanel
+	}
+	if err := panel.LocateSearchResult(result); err != nil {
+		app.showViewerError("Cannot locate "+view.SingleLine(result.FullPath)+"\n"+err.Error(), ui.results)
+		return
+	}
+	ui.focus = panel.GraphicElement()
+	app.backFromFileSearch()
+}
+
+func (app *Application) openFileSearchResult(editing bool) {
+	if result, ok := app.fileSearch.results.Selected(); ok {
+		app.openText(result.FullPath, editing, &result)
+	}
 }
 
 func (app *Application) updateResultsSummary() {

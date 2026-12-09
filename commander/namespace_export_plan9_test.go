@@ -140,6 +140,33 @@ func TestNamespaceExportHelper(t *testing.T) {
 	if err != nil || fallback != [2]bool{} || panes[0].ModelTree.GetPwd() != "/left" || panes[1].ModelTree.GetPwd() != "/right/nested" {
 		t.Fatalf("restore exported paths, fallback %v: %v", fallback, err)
 	}
+	t.Run("search actions on live attachment", func(t *testing.T) {
+		app, err := NewApplication(tview.NewApplication(), root, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(app.Close)
+		if err := app.switchFilesystem(session, "/left", "/left"); err != nil {
+			t.Fatal(err)
+		}
+		showSearchFixture(t, app, "/", app.BetaPanel)
+		key := func(k tcell.Key) { searchActionKey(app, k, "") }
+		key(tcell.KeyDown) // /marker
+		key(tcell.KeyF3)
+		checkSearchActionPage(t, app, fileViewerPage)
+		key(tcell.KeyF10)
+		checkSearchActionPage(t, app, fileSearchResultsPage)
+		key(tcell.KeyF4)
+		checkSearchActionPage(t, app, viewerDialogPage)
+		key(tcell.KeyEscape)
+		key(tcell.KeyEnd) // /right/nested
+		key(tcell.KeyEnter)
+		checkSearchActionPage(t, app, mainPage)
+		if app.activeFilePanel != app.BetaPanel || app.BetaPanel.GetPwd() != "/right" ||
+			app.BetaPanel.GetSelectedFileNode().AbsPath() != "/right/nested" {
+			t.Fatal("Enter did not locate the directory in the attached pane")
+		}
+	})
 	t.Run("superseded attachment and mutation guards", func(t *testing.T) {
 		testNamespaceAttachmentFileCommands(t, identity, service, root)
 	})

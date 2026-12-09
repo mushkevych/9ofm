@@ -3,6 +3,8 @@ package commander
 import (
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -332,5 +334,222 @@ func TestFileSearchReplacesOnlyAfterWorkerStops(t *testing.T) {
 	if old.Status != controller.SearchCancelled || len(old.Report.Results) != 1 ||
 		len(app.fileSearch.session.Report.Results) != 1 || app.fileSearch.session.Query.Pattern != "a" {
 		t.Fatal("replacement lost prior partial results or did not use the new query")
+	}
+}
+
+func showSearchFixture(t *testing.T, app *Application, root string, pane *controller.FilePanelController) *view.SearchResults {
+	t.Helper()
+	report, err := app.filesystem.Search(filesearch.Query{
+		Root: root, Pattern: "*", Recursive: true, IncludeFiles: true, IncludeDirectories: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.fileSearch.session = &controller.SearchSession{
+		ContextID: app.filesystem.ContextID(), Pane: pane.Name(), Report: report,
+		Status: controller.SearchCompleted, Started: time.Now(),
+	}
+	app.fileSearch.focus = app.tviewApp.GetFocus()
+	app.installSearchResults()
+	page := app.fileSearch.results
+	page.SetRect(0, 0, 72, 9)
+	page.SetSort(view.SearchPath)
+	return page
+}
+
+func searchActionKey(app *Application, key tcell.Key, text string) {
+	event := app.tviewApp.GetInputCapture()(tcell.NewEventKey(key, text, tcell.ModNone))
+	if event != nil {
+		app.tviewApp.GetFocus().InputHandler()(event, app.tviewApp.SetFocus)
+	}
+}
+
+func checkSearchActionPage(t *testing.T, app *Application, want string) tview.Primitive {
+	t.Helper()
+	name, page := app.pages.GetFrontPage()
+	if name != want {
+		t.Fatalf("front page = %q, want %q", name, want)
+	}
+	return page
+}
+
+func TestFileSearchOpensAndLocatesOriginalEntry(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("9OFM_RECOVERY_DIR", filepath.Join(t.TempDir(), "recovery"))
+	one := filepath.Join(dir, "one")
+	two := filepath.Join(dir, "two"+strings.Repeat("x", 36))
+	target := filepath.Join(two, "duplicate")
+	for name, contents := range map[string]string{filepath.Join(one, "duplicate"): "first", target: "second"} {
+		if err := os.Mkdir(filepath.Dir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app, err := NewApplication(tview.NewApplication(), dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	results := showSearchFixture(t, app, dir, app.BetaPanel)
+	key := func(k tcell.Key) { searchActionKey(app, k, "") }
+	key(tcell.KeyEnd)
+	for range 30 {
+		key(tcell.KeyRight)
+	}
+	screen, err := tcell.NewTerminfoScreenFromTty(vt.NewMockTerm(vt.MockOptSize{X: 72, Y: 9}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(screen.Fini)
+	row := func(y int) string {
+		var line strings.Builder
+		for x := range 72 {
+			cell, _, _ := screen.Get(x, y)
+			line.WriteString(cell)
+		}
+		return line.String()
+	}
+	results.Draw(screen)
+	firstVisible := row(4)
+	if !strings.Contains(firstVisible, "…") || !strings.Contains(firstVisible, "two") {
+		t.Fatalf("expected scrolled paths, got %q", firstVisible)
+	}
+	checkRestored := func() {
+		t.Helper()
+		if checkSearchActionPage(t, app, fileSearchResultsPage) != results || app.tviewApp.GetFocus() != results {
+			t.Fatal("results page and focus were not restored")
+		}
+		result, ok := results.Selected()
+		if !ok || result.FullPath != target {
+			t.Fatalf("restored selection = %+v", result)
+		}
+		results.Draw(screen)
+		if got := row(4); got != firstVisible {
+			t.Fatalf("restored viewport row = %q, want %q", got, firstVisible)
+		}
+	}
+	key(tcell.KeyF3)
+	viewer := checkSearchActionPage(t, app, fileViewerPage)
+	viewer.SetRect(0, 0, 72, 9)
+	viewer.Draw(screen)
+	if !strings.Contains(row(1), "second") {
+		t.Fatalf("viewer did not open the second duplicate: %q", row(1))
+	}
+	key(tcell.KeyF10)
+	checkRestored()
+
+	key(tcell.KeyF4)
+	editor := checkSearchActionPage(t, app, fileEditorPage).(*view.EditorPage)
+	editor.SetRect(0, 0, 72, 9)
+	if got := string(editor.EditedBytes()); got != "second" {
+		t.Fatalf("editor contents = %q", got)
+	}
+	searchActionKey(app, tcell.KeyRune, "X")
+	key(tcell.KeyF2)
+	checkSearchActionPage(t, app, fileEditorPage)
+	key(tcell.KeyEscape)
+	checkRestored()
+	result, _ := results.Selected()
+	if disk, err := os.ReadFile(target); err != nil || string(disk) != "Xsecond" || result.Info.Size() != int64(len(disk)) {
+		t.Fatalf("saved file = %q, err = %v, result size = %d", disk, err, result.Info.Size())
+	}
+	if err := app.filesystem.ValidateSearchResult(result); err != nil {
+		t.Fatalf("saved result failed revalidation: %v", err)
+	}
+	key(tcell.KeyUp)
+	key(tcell.KeyEnter)
+	checkSearchActionPage(t, app, mainPage)
+	if app.activeFilePanel != app.BetaPanel || app.BetaPanel.GetPwd() != dir ||
+		app.BetaPanel.GetSelectedFileNode().AbsPath() != two || app.AlphaPanel.GetPwd() != dir {
+		t.Fatal("Enter did not select the directory in its originating pane")
+	}
+	key(tcell.KeyF9)
+	key(tcell.KeyEnd)
+	key(tcell.KeyEnter)
+	checkSearchActionPage(t, app, mainPage)
+	if app.BetaPanel.GetPwd() != two || app.BetaPanel.GetSelectedFileNode().AbsPath() != target || app.AlphaPanel.GetPwd() != dir {
+		t.Fatal("Enter did not select the file in its containing directory")
+	}
+}
+
+func TestFileSearchRejectsDeletedAndReplacedResults(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "source")
+	if err := os.WriteFile(target, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := NewApplication(tview.NewApplication(), dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	showSearchFixture(t, app, dir, app.AlphaPanel)
+	if err := os.Rename(target, filepath.Join(dir, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	key := func(k tcell.Key) { searchActionKey(app, k, "") }
+	key(tcell.KeyEnter)
+	checkSearchActionPage(t, app, viewerDialogPage)
+	key(tcell.KeyEscape)
+	checkSearchActionPage(t, app, fileSearchResultsPage)
+	if err := os.WriteFile(target, []byte("replaced"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []tcell.Key{tcell.KeyEnter, tcell.KeyF3, tcell.KeyF4} {
+		key(action)
+		checkSearchActionPage(t, app, viewerDialogPage)
+		key(tcell.KeyEscape)
+		checkSearchActionPage(t, app, fileSearchResultsPage)
+	}
+}
+
+func TestFileSearchReadOnlyAndDetachedContext(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "source")
+	if err := os.WriteFile(target, []byte{0xff}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := NewApplication(tview.NewApplication(), dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	local := app.filesystem
+	attached := model.NewReadOnlyFilesystemSession(fstest.MapFS{
+		strings.TrimPrefix(target, "/"): {Data: []byte("attachment")},
+	})
+	if err := app.switchFilesystem(attached, dir, dir); err != nil {
+		t.Fatal(err)
+	}
+	results := showSearchFixture(t, app, dir, app.AlphaPanel)
+	selected, _ := results.Selected()
+	key := func(k tcell.Key) { searchActionKey(app, k, "") }
+	key(tcell.KeyF4)
+	checkSearchActionPage(t, app, viewerDialogPage)
+	key(tcell.KeyEscape)
+	checkSearchActionPage(t, app, fileSearchResultsPage)
+	key(tcell.KeyF3)
+	checkSearchActionPage(t, app, fileViewerPage)
+	if err := app.switchFilesystem(local, dir, dir); err != nil {
+		t.Fatal(err)
+	}
+	key(tcell.KeyF10)
+	checkSearchActionPage(t, app, mainPage)
+	if app.pages.HasPage(fileSearchResultsPage) || app.tviewApp.GetFocus() != app.AlphaPanel.GraphicElement() {
+		t.Fatal("closing the viewer restored detached results")
+	}
+	if err := local.ValidateSearchResult(selected); err == nil || !strings.Contains(err.Error(), "detached") {
+		t.Fatalf("detached validation = %v", err)
 	}
 }

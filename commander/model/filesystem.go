@@ -57,6 +57,25 @@ func (s FilesystemSession) WalkSearch(ctx context.Context, query filesearch.Quer
 	return filesearch.Walk(ctx, s.root, s.id, s.namespace, query, emit, progress)
 }
 
+// ValidateSearchResult checks a stored result in its original context.
+func (s FilesystemSession) ValidateSearchResult(result filesearch.Result) error {
+	if s.id == 0 || s.id != result.ContextID {
+		return errors.New("search result filesystem has been detached")
+	}
+	if result.Info == nil || !strings.HasPrefix(result.FullPath, "/") ||
+		!fs.ValidPath(filesystemPath(result.FullPath)) {
+		return errors.New("invalid search result")
+	}
+	current, err := s.root.Lstat(filesystemPath(result.FullPath))
+	if err != nil {
+		return fmt.Errorf("search result is stale or unavailable: %w", err)
+	}
+	if !result.MatchesSnapshot(current) {
+		return errors.New("search result has been replaced. Run the search again")
+	}
+	return nil
+}
+
 type DirectoryReader interface {
 	Stat(string) (fs.FileInfo, error)
 	Lstat(string) (fs.FileInfo, error)

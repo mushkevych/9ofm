@@ -128,6 +128,7 @@ func (p *SearchResults) Selected() (filesearch.Result, bool) {
 func (p *SearchResults) restoreCursor(selected int) {
 	if selected >= 0 {
 		if row, found := slices.BinarySearchFunc(p.order, selected, p.compare); found {
+			p.top = max(0, p.top+row-p.cursor)
 			p.cursor = row
 		}
 	}

@@ -5,7 +5,7 @@ import (
 	"syscall"
 )
 
-func sameDirectory(a, b fs.FileInfo) bool {
+func sameFile(a, b fs.FileInfo) bool {
 	left, ok := a.Sys().(*syscall.Dir)
 	right, rightOK := b.Sys().(*syscall.Dir)
 	return ok && rightOK && left.Type == right.Type && left.Dev == right.Dev &&

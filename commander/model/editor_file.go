@@ -54,6 +54,13 @@ func (s FilesystemSession) OpenEditorFile(logicalPath string, limit int64) (*Edi
 	return openEditorFile(root.FS, logicalPath, limit)
 }
 
+// SnapshotInfo returns the metadata of the opened or most recently saved file.
+func (f *EditorFile) SnapshotInfo() fs.FileInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.baseline.info
+}
+
 func (f *EditorFile) SaveUnavailable() error {
 	return f.unavailable
 }

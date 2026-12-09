@@ -156,7 +156,7 @@ func (w *walker) walk(dir string, info fs.FileInfo, ancestors []fs.FileInfo) err
 		return err
 	}
 	for _, ancestor := range ancestors {
-		if sameDirectory(info, ancestor) {
+		if sameFile(info, ancestor) {
 			w.report.CycleSkips++
 			w.publishProgress()
 			return nil
@@ -210,7 +210,7 @@ func (w *walker) walk(dir string, info fs.FileInfo, ancestors []fs.FileInfo) err
 			w.issue(child.path, err)
 			continue
 		}
-		if !current.IsDir() || directoryChanged(child.info, current) {
+		if !current.IsDir() || identityChanged(child.info, current) {
 			w.issue(child.path, fmt.Errorf("directory changed during search"))
 			continue
 		}
@@ -292,8 +292,21 @@ func (w *walker) limit(name string, stop bool) {
 	w.stopped = stop
 }
 
-func directoryChanged(expected, current fs.FileInfo) bool {
-	return sameDirectory(expected, expected) && sameDirectory(current, current) && !sameDirectory(expected, current)
+// MatchesSnapshot compares object identity when the backend provides it.
+func (r Result) MatchesSnapshot(current fs.FileInfo) bool {
+	expected := r.Info
+	if expected.Mode().Type() != current.Mode().Type() {
+		return false
+	}
+	if sameFile(expected, expected) && sameFile(current, current) {
+		return sameFile(expected, current)
+	}
+	return expected.Mode() == current.Mode() && expected.Size() == current.Size() &&
+		expected.ModTime().Equal(current.ModTime())
+}
+
+func identityChanged(expected, current fs.FileInfo) bool {
+	return sameFile(expected, expected) && sameFile(current, current) && !sameFile(expected, current)
 }
 
 func (w *walker) enumerate(dir string, expected fs.FileInfo, ready func(), visit func(fs.DirEntry) bool) (err error) {
@@ -334,7 +347,7 @@ func enumerateOpen(ctx context.Context, file fs.ReadDirFile, expected fs.FileInf
 	if err != nil {
 		return err
 	}
-	if !current.IsDir() || directoryChanged(expected, current) {
+	if !current.IsDir() || identityChanged(expected, current) {
 		return fmt.Errorf("directory changed before enumeration")
 	}
 	for {
