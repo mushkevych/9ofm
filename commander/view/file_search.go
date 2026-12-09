@@ -28,7 +28,7 @@ const searchRowsStart = 4
 const searchRowsEnd = 3
 
 // SearchResults draws only the visible rows. Ordering uses indexes into the
-// session's append-only results, so selection keeps the original entry.
+// session results, so sorting and incoming batches preserve the current entry.
 type SearchResults struct {
 	*tview.Box
 	theme Theme
@@ -41,6 +41,7 @@ type SearchResults struct {
 	sort            SearchSort
 	cursor, top     int
 	horizontal      int
+	marked          map[string]bool
 }
 
 func NewSearchResults(theme Theme, actions ...Action) *SearchResults {
@@ -125,6 +126,53 @@ func (p *SearchResults) Selected() (filesearch.Result, bool) {
 	return filesearch.Result{}, false
 }
 
+// OperationSelection returns marked results in display order, or the current row.
+func (p *SearchResults) OperationSelection() []filesearch.Result {
+	if len(p.marked) == 0 {
+		if result, ok := p.Selected(); ok {
+			return []filesearch.Result{result}
+		}
+		return nil
+	}
+	results := make([]filesearch.Result, 0, len(p.marked))
+	for _, index := range p.order {
+		result := p.results[index]
+		if p.marked[result.FullPath] {
+			results = append(results, result)
+		}
+	}
+	return results
+}
+
+// ReplaceResults rebuilds the row index after a file operation.
+func (p *SearchResults) ReplaceResults(results []filesearch.Result, renamed map[string]string) {
+	selected, _ := p.Selected()
+	if replacement, ok := renamed[selected.FullPath]; ok {
+		selected.FullPath = replacement
+	}
+	marked := make(map[string]bool, len(p.marked))
+	for from, to := range renamed {
+		if p.marked[from] {
+			marked[to] = true
+		}
+	}
+	p.results = results
+	p.order = p.order[:0]
+	selectedIndex := -1
+	for i, result := range results {
+		p.order = append(p.order, i)
+		if result.FullPath == selected.FullPath {
+			selectedIndex = i
+		}
+		if p.marked[result.FullPath] {
+			marked[result.FullPath] = true
+		}
+	}
+	p.marked = marked
+	slices.SortFunc(p.order, p.compare)
+	p.restoreCursor(selectedIndex)
+}
+
 func (p *SearchResults) restoreCursor(selected int) {
 	if selected >= 0 {
 		if row, found := slices.BinarySearchFunc(p.order, selected, p.compare); found {
@@ -187,7 +235,11 @@ func (p *SearchResults) Draw(screen tcell.Screen) {
 		if index == p.cursor {
 			style = p.theme.ActiveSelection
 		}
-		p.drawRow(screen, x, line, pathWidth, size, mode, entryType(result.Info),
+		kind := entryType(result.Info)
+		if p.marked[result.FullPath] {
+			kind += " *"
+		}
+		p.drawRow(screen, x, line, pathWidth, size, mode, kind,
 			scrollSearchPath(result.FullPath, p.horizontal), fmt.Sprint(result.Info.Size()),
 			fmt.Sprintf("%03o", result.Info.Mode().Perm()), style)
 	}
@@ -196,7 +248,7 @@ func (p *SearchResults) Draw(screen tcell.Screen) {
 		selected = "Selected: " + scrollSearchPath(result.FullPath, p.horizontal)
 	}
 	DrawLine(screen, x, y+height-3, width, selected, p.theme.StatusLine)
-	DrawLine(screen, x, y+height-2, width, "←/→ Scroll path", p.theme.StatusLine)
+	DrawLine(screen, x, y+height-2, width, fmt.Sprintf("←/→ Scroll path  ·  Ins Mark  ·  Ctrl+A Mark all  ·  %d marked", len(p.marked)), p.theme.StatusLine)
 }
 
 func searchColumns(width int) (pathWidth, size, mode int) {
@@ -270,6 +322,22 @@ func (p *SearchResults) InputHandler() func(*tcell.EventKey, func(tview.Primitiv
 			return
 		}
 		switch event.Key() {
+		case tcell.KeyInsert:
+			if result, ok := p.Selected(); ok {
+				if p.marked[result.FullPath] {
+					delete(p.marked, result.FullPath)
+				} else {
+					if p.marked == nil {
+						p.marked = make(map[string]bool)
+					}
+					p.marked[result.FullPath] = true
+				}
+			}
+		case tcell.KeyCtrlA:
+			p.marked = make(map[string]bool, len(p.results))
+			for _, result := range p.results {
+				p.marked[result.FullPath] = true
+			}
 		case tcell.KeyUp:
 			p.move(-1)
 		case tcell.KeyDown:

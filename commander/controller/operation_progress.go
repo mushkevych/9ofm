@@ -49,7 +49,7 @@ func (c *FxxController) StopOperations() {
 func (c *FxxController) runOperation(action, target string, op fileOperation, apply func(context.Context) (fileops.Result, error)) error {
 	if !c.operationWorkers {
 		result, err := apply(context.Background())
-		return op.refreshResult(result, err)
+		return op.refreshResult(target, result, err)
 	}
 	c.operationUpdateMu.Lock()
 	defer c.operationUpdateMu.Unlock()
@@ -66,7 +66,7 @@ func (c *FxxController) runOperation(action, target string, op fileOperation, ap
 		work.mu.Unlock()
 	})
 
-	focus := op.source.GraphicElement()
+	focus := op.restoreFocus()
 	modal := view.NewDialog(c.theme, c.theme.Content)
 	modal.SetTitle("File operation in progress")
 	modal.AddButtons([]string{"Cancel"})
@@ -74,7 +74,11 @@ func (c *FxxController) runOperation(action, target string, op fileOperation, ap
 		work.mu.Lock()
 		p := work.progress
 		work.mu.Unlock()
-		body := fmt.Sprintf("%s\nFrom %q\nTo %q\n%s", action, op.path, target, progressPhase(p.Phase))
+		body := fmt.Sprintf("%s\nFrom %q", action, op.path)
+		if target != "" {
+			body += fmt.Sprintf("\nTo %q", target)
+		}
+		body += "\n" + progressPhase(p.Phase)
 		if p.Total > 0 {
 			body += fmt.Sprintf(" · %d / %d bytes", p.Bytes, p.Total)
 		} else if p.Bytes > 0 {
@@ -102,7 +106,7 @@ func (c *FxxController) runOperation(action, target string, op fileOperation, ap
 	go c.operationUpdates(work, update, func() {
 		c.operationWork.Store(nil)
 		c.closeModal()
-		err := op.refreshResult(work.result, work.err)
+		err := op.refreshResult(target, work.result, work.err)
 		if err != nil {
 			c.showError(err, focus)
 		}
@@ -172,7 +176,10 @@ func progressPhase(phase fileops.Phase) string {
 	}
 }
 
-func (op fileOperation) refreshResult(result fileops.Result, err error) error {
+func (op fileOperation) refreshResult(destination string, result fileops.Result, err error) error {
+	if op.after != nil {
+		op.after(destination, result, err)
+	}
 	if err == nil || result.Changed || len(result.Retained) != 0 {
 		return errors.Join(err, op.source.RefreshKeepingSelection(), op.target.RefreshKeepingSelection())
 	}

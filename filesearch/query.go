@@ -95,3 +95,26 @@ func relativePath(absolute string) string {
 	}
 	return strings.TrimPrefix(absolute, "/")
 }
+
+// Matches applies the path and entry filters to a known result.
+func (q Query) Matches(result Result, namespace Namespace) bool {
+	root, match, err := q.prepare()
+	if err != nil || (!q.IncludeSystemTrees && namespace.excludes(result.FullPath)) {
+		return false
+	}
+	relative, within := strings.CutPrefix(result.FullPath, strings.TrimSuffix(root, "/")+"/")
+	if !within || relative == "" || (!q.Recursive && strings.Contains(relative, "/")) {
+		return false
+	}
+	if !q.IncludeHidden {
+		for component := range strings.SplitSeq(relative, "/") {
+			if strings.HasPrefix(component, ".") {
+				return false
+			}
+		}
+	}
+	if result.Info.IsDir() {
+		return q.IncludeDirectories && match(path.Base(relative))
+	}
+	return q.IncludeFiles && match(path.Base(relative))
+}

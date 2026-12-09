@@ -156,9 +156,11 @@ func TestNamespaceExportHelper(t *testing.T) {
 		checkSearchActionPage(t, app, fileViewerPage)
 		key(tcell.KeyF10)
 		checkSearchActionPage(t, app, fileSearchResultsPage)
-		key(tcell.KeyF4)
-		checkSearchActionPage(t, app, viewerDialogPage)
-		key(tcell.KeyEscape)
+		for _, action := range []tcell.Key{tcell.KeyF4, tcell.KeyF2, tcell.KeyF5, tcell.KeyF6, tcell.KeyF8} {
+			key(action)
+			checkSearchActionPage(t, app, viewerDialogPage)
+			key(tcell.KeyEscape)
+		}
 		key(tcell.KeyEnd) // /right/nested
 		key(tcell.KeyEnter)
 		checkSearchActionPage(t, app, mainPage)

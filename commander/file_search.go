@@ -2,6 +2,8 @@ package commander
 
 import (
 	"fmt"
+	"path"
+	"strings"
 	"time"
 
 	tview "codeberg.org/tslocum/cview"
@@ -19,10 +21,11 @@ const (
 )
 
 type fileSearchUI struct {
-	results *view.SearchResults
-	session *controller.SearchSession
-	form    *searchForm
-	focus   tview.Primitive
+	results      *view.SearchResults
+	session      *controller.SearchSession
+	form         *searchForm
+	focus        tview.Primitive
+	needsRefresh bool
 }
 
 type searchForm struct {
@@ -52,6 +55,9 @@ func (app *Application) updateSearchActions() {
 }
 
 func (app *Application) invalidateFileSearch() {
+	if app.fileSearch.results != nil {
+		app.BottomRow.DismissModalFor(app.fileSearch.results)
+	}
 	name, _ := app.pages.GetFrontPage()
 	for _, page := range []string{fileSearchFormPage, fileSearchConfirmPage, fileSearchSortPage, fileSearchResultsPage} {
 		app.pages.RemovePage(page)
@@ -214,14 +220,19 @@ func (app *Application) refreshFileSearch() {
 
 func (app *Application) installSearchResults() {
 	ui := &app.fileSearch
+	ui.needsRefresh = false
 	ui.results = view.NewSearchResults(app.theme,
-		view.Action{Key: tcell.KeyEnter, Label: "Enter Locate", Run: app.locateFileSearchResult},
+		view.Action{Key: tcell.KeyF2, Label: "F2 Rename", ShortLabel: "F2 Ren", Run: func() { app.searchFileOperation(tcell.KeyF2) }},
+		view.Action{Key: tcell.KeyEnter, Label: "Enter Locate", ShortLabel: "Enter Go", Run: app.locateFileSearchResult},
 		view.Action{Key: tcell.KeyF3, Label: "F3 View", Run: func() { app.openFileSearchResult(false) }},
 		view.Action{Key: tcell.KeyF4, Label: "F4 Edit", Run: func() { app.openFileSearchResult(true) }},
+		view.Action{Key: tcell.KeyF5, Label: "F5 Copy", Run: func() { app.searchFileOperation(tcell.KeyF5) }},
+		view.Action{Key: tcell.KeyF6, Label: "F6 Move", Run: func() { app.searchFileOperation(tcell.KeyF6) }},
+		view.Action{Key: tcell.KeyF8, Label: "F8 Delete", ShortLabel: "F8 Del", Run: func() { app.searchFileOperation(tcell.KeyF8) }},
 		view.Action{Key: tcell.KeyF9, Label: "F9 Sort", Run: app.openSearchSort},
-		view.Action{Key: tcell.KeyF11, Label: "F11 Search", Run: app.openFileSearch},
+		view.Action{Key: tcell.KeyF11, Label: "F11 Search", ShortLabel: "F11 Find", Run: app.openFileSearch},
 		view.Action{Key: tcell.KeyEscape, Label: "Esc Cancel / Back", ShortLabel: "Esc", Run: app.cancelOrBackSearch},
-		view.Action{Key: tcell.KeyF10, Label: "F10 Back", ShortLabel: "Back", Run: app.backFromFileSearch},
+		view.Action{Key: tcell.KeyF10, Label: "F10 Back", Run: app.backFromFileSearch},
 	)
 	app.updateResultsSummary()
 	app.pages.AddAndSwitchToPage(fileSearchResultsPage, ui.results, true)
@@ -235,16 +246,86 @@ func (app *Application) locateFileSearchResult() {
 	if !ok {
 		return
 	}
-	panel := app.AlphaPanel
-	if ui.session.Pane == app.BetaPanel.Name() {
-		panel = app.BetaPanel
-	}
+	panel, _ := app.searchFilePanels()
 	if err := panel.LocateSearchResult(result); err != nil {
 		app.showViewerError("Cannot locate "+view.SingleLine(result.FullPath)+"\n"+err.Error(), ui.results)
 		return
 	}
 	ui.focus = panel.GraphicElement()
 	app.backFromFileSearch()
+}
+
+func (app *Application) searchFilePanels() (source, target *controller.FilePanelController) {
+	if app.fileSearch.session.Pane == app.BetaPanel.Name() {
+		return app.BetaPanel, app.AlphaPanel
+	}
+	return app.AlphaPanel, app.BetaPanel
+}
+
+func (app *Application) guardSearchMutation() error {
+	s := app.searches.Session()
+	if s != nil && (s.Status == controller.SearchRunning || s.Status == controller.SearchCancelling) {
+		return fmt.Errorf("wait for the search to finish or cancel it in Search Results before changing files")
+	}
+	return nil
+}
+
+func (app *Application) searchFileOperation(key tcell.Key) {
+	ui := &app.fileSearch
+	if err := app.guardSearchMutation(); err != nil {
+		app.showViewerError(err.Error(), ui.results)
+		return
+	}
+	source, target := app.searchFilePanels()
+	err := app.BottomRow.SearchOperation(key, source, target, ui.results.OperationSelection(), ui.results, app.reconcileSearchChanges)
+	if err != nil {
+		app.showViewerError(err.Error(), ui.results)
+	}
+}
+
+func (app *Application) reconcileSearchChanges(changes []controller.SearchChange) {
+	ui := &app.fileSearch
+	s := ui.session
+	affected := make(map[string]bool)
+	renamed := make(map[string]string)
+	var added []filesearch.Result
+	rootPrefix := strings.TrimSuffix(path.Clean(s.Query.Root), "/") + "/"
+	for _, change := range changes {
+		if change.Source != "" {
+			affected[change.Source] = true
+		}
+		for _, removed := range change.Removed {
+			affected[removed] = true
+		}
+		if change.Destination != "" {
+			affected[change.Destination] = true
+		}
+		if change.Renamed != nil {
+			result, err := app.filesystem.RevalidateSearchResult(*change.Renamed)
+			if err == nil {
+				if app.filesystem.MatchesSearchQuery(s.Query, result) {
+					added = append(added, result)
+					renamed[change.Source] = result.FullPath
+				}
+				if !result.Info.IsDir() {
+					continue
+				}
+			}
+		}
+		if strings.HasPrefix(change.Destination, rootPrefix) {
+			ui.needsRefresh = true
+		}
+	}
+	retained := make([]filesearch.Result, 0, len(s.Report.Results))
+	for _, result := range s.Report.Results {
+		if !controller.SearchPathAffected(result.FullPath, affected) {
+			retained = append(retained, result)
+		}
+	}
+	s.Report.Results = append(retained, added...)
+	s.Report.Matches = len(s.Report.Results)
+	ui.results.ReplaceResults(s.Report.Results, renamed)
+	app.updateResultsSummary()
 }
 
 func (app *Application) openFileSearchResult(editing bool) {
@@ -262,6 +343,9 @@ func (app *Application) updateResultsSummary() {
 	context := "Current namespace"
 	if app.filesystem.ReadOnly() {
 		context = "Read-only 9P"
+	}
+	if ui.needsRefresh {
+		context += " · F11 to refresh changed paths"
 	}
 	heading := fmt.Sprintf(" %s  |  Pattern: %q  |  Root: %s", context, s.Query.Pattern, s.Query.Root)
 	r := s.Report

@@ -135,3 +135,25 @@ func rename(ctx context.Context, r Request, mutate func(string, string) error) (
 	}
 	return Result{Changed: true}, nil
 }
+
+// Remove deletes a file or empty directory after checking its captured identity.
+func Remove(ctx context.Context, source string, expected os.FileInfo) (Result, error) {
+	request := Request{Source: source, ExpectedSource: expected}
+	if err := ctx.Err(); err != nil {
+		return Result{}, request.failure(PhaseValidate, err)
+	}
+	if !filepath.IsAbs(source) || expected == nil || filepath.Clean(source) == string(os.PathSeparator) {
+		return Result{}, request.failure(PhaseValidate, fmt.Errorf("invalid remove source %q", source))
+	}
+	emitProgress(ctx, Progress{Phase: PhaseRemove})
+	if err := checkSource(source, expected, os.Lstat); err != nil {
+		return Result{}, request.failure(PhaseValidate, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, request.failure(PhaseRemove, err)
+	}
+	if err := os.Remove(source); err != nil {
+		return Result{}, request.failure(PhaseRemove, err)
+	}
+	return Result{Changed: true}, nil
+}

@@ -220,6 +220,7 @@ func (app *Application) buildLayout() error {
 		}
 	})
 	app.BottomRow.SetFileActions(app.openFileViewer, app.openFileEditor)
+	app.BottomRow.SetMutationGuard(app.guardSearchMutation)
 	app.updateSearchActions()
 	app.tviewApp.SetFocus(app.AlphaPanel.GraphicElement())
 	return nil

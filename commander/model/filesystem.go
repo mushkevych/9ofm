@@ -59,21 +59,33 @@ func (s FilesystemSession) WalkSearch(ctx context.Context, query filesearch.Quer
 
 // ValidateSearchResult checks a stored result in its original context.
 func (s FilesystemSession) ValidateSearchResult(result filesearch.Result) error {
+	_, err := s.RevalidateSearchResult(result)
+	return err
+}
+
+// RevalidateSearchResult returns fresh metadata for the same search object.
+func (s FilesystemSession) RevalidateSearchResult(result filesearch.Result) (filesearch.Result, error) {
 	if s.id == 0 || s.id != result.ContextID {
-		return errors.New("search result filesystem has been detached")
+		return filesearch.Result{}, errors.New("search result filesystem has been detached")
 	}
 	if result.Info == nil || !strings.HasPrefix(result.FullPath, "/") ||
 		!fs.ValidPath(filesystemPath(result.FullPath)) {
-		return errors.New("invalid search result")
+		return filesearch.Result{}, errors.New("invalid search result")
 	}
 	current, err := s.root.Lstat(filesystemPath(result.FullPath))
 	if err != nil {
-		return fmt.Errorf("search result is stale or unavailable: %w", err)
+		return filesearch.Result{}, fmt.Errorf("search result is stale or unavailable: %w", err)
 	}
 	if !result.MatchesSnapshot(current) {
-		return errors.New("search result has been replaced. Run the search again")
+		return filesearch.Result{}, errors.New("search result has been replaced. Run the search again")
 	}
-	return nil
+	result.Info = current
+	return result, nil
+}
+
+// MatchesSearchQuery checks a refreshed result against this session's query rules.
+func (s FilesystemSession) MatchesSearchQuery(query filesearch.Query, result filesearch.Result) bool {
+	return s.id == result.ContextID && query.Matches(result, s.namespace)
 }
 
 type DirectoryReader interface {

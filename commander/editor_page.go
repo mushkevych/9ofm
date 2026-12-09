@@ -69,6 +69,12 @@ func (app *Application) openText(path string, editing bool, result *filesearch.R
 	focus := app.tviewApp.GetFocus()
 	filesystem := app.filesystem
 	searchSession := app.fileSearch.session
+	if editing {
+		if err := app.guardSearchMutation(); err != nil {
+			app.showViewerError(err.Error(), focus)
+			return
+		}
+	}
 	limit := model.DefaultViewerLimit
 	if value := os.Getenv("9OFM_VIEW_MAX_BYTES"); value != "" {
 		var err error

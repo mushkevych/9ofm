@@ -339,14 +339,13 @@ func TestFileSearchReplacesOnlyAfterWorkerStops(t *testing.T) {
 
 func showSearchFixture(t *testing.T, app *Application, root string, pane *controller.FilePanelController) *view.SearchResults {
 	t.Helper()
-	report, err := app.filesystem.Search(filesearch.Query{
-		Root: root, Pattern: "*", Recursive: true, IncludeFiles: true, IncludeDirectories: true,
-	})
+	query := filesearch.Query{Root: root, Pattern: "*", Recursive: true, IncludeFiles: true, IncludeDirectories: true}
+	report, err := app.filesystem.Search(query)
 	if err != nil {
 		t.Fatal(err)
 	}
 	app.fileSearch.session = &controller.SearchSession{
-		ContextID: app.filesystem.ContextID(), Pane: pane.Name(), Report: report,
+		ContextID: app.filesystem.ContextID(), Pane: pane.Name(), Report: report, Query: query,
 		Status: controller.SearchCompleted, Started: time.Now(),
 	}
 	app.fileSearch.focus = app.tviewApp.GetFocus()
