@@ -165,3 +165,32 @@ func TestReplaceStopsWhenJournalCannotBeCreated(t *testing.T) {
 	assertMoveData(t, r.Destination, []byte("original"))
 	assertNoMoveStage(t, r.Request)
 }
+
+func TestReplaceSiblingRestoresAfterPublishFailure(t *testing.T) {
+	r := replacementFixture(t, false)
+	failure := errors.New("injected publication failure")
+	ops := movePrimitives{renameNoReplace, io.Copy, preserveMoveMetadata, os.Remove}
+	ops.rename = func(from, to string) error {
+		if from == r.Source {
+			return failure
+		}
+		return renameNoReplace(from, to)
+	}
+	result, err := replaceWith(context.Background(), r, ops)
+	if !errors.Is(err, failure) || result.Published || len(result.Retained) != 0 {
+		t.Fatalf("replace = %+v, %v", result, err)
+	}
+	assertMoveData(t, r.Source, []byte("incoming"))
+	assertMoveData(t, r.Destination, []byte("original"))
+	for _, dir := range []string{filepath.Dir(r.Source), r.JournalDirectory} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.Name() != filepath.Base(r.Source) && entry.Name() != filepath.Base(r.Destination) {
+				t.Fatalf("unexpected recovery artifact %s in %s", entry.Name(), dir)
+			}
+		}
+	}
+}

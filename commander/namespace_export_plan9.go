@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -57,6 +58,7 @@ type namespaceExport struct {
 	exchangeGate   chan struct{}
 	timeout        time.Duration
 	onAvailability func(error)
+	unavailable    atomic.Bool
 }
 
 func startNamespaceExport(service string, expected exportregistry.Service) (*namespaceExport, error) {
@@ -185,10 +187,16 @@ func (e *namespaceExport) receive() (exportReply, error) {
 
 func (e *namespaceExport) request(name string, list bool) ([]exportMetadata, error) {
 	reply, err := e.exchange(&exportRequest{Path: name, List: list})
-	if e.onAvailability != nil && (name == "." || !errors.Is(err, errExportPathUnavailable)) {
-		e.onAvailability(err)
+	if name == "." || !errors.Is(err, errExportPathUnavailable) {
+		e.reportAvailability(err)
 	}
 	return reply.Entries, err
+}
+
+func (e *namespaceExport) reportAvailability(err error) {
+	if e.onAvailability != nil && e.unavailable.Swap(err != nil) != (err != nil) {
+		e.onAvailability(err)
+	}
 }
 
 func (e *namespaceExport) ReadViewerFile(name string, limit int64) ([]byte, error) {
@@ -196,10 +204,10 @@ func (e *namespaceExport) ReadViewerFile(name string, limit int64) ([]byte, erro
 		return nil, err
 	}
 	reply, err := e.exchange(&exportRequest{Path: name, ReadLimit: limit})
-	if err != nil && e.onAvailability != nil {
+	if err != nil {
 		select {
 		case <-e.closed:
-			e.onAvailability(err)
+			e.reportAvailability(err)
 		default:
 		}
 	}

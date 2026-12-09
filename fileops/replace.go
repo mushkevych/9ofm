@@ -23,11 +23,17 @@ func Replace(ctx context.Context, r ReplaceRequest) (Result, error) {
 	return replaceWith(ctx, r, movePrimitives{renameNoReplace, io.Copy, preserveMoveMetadata, os.Remove})
 }
 
+// CheckReplaceEntry checks whether the file can participate in replacement.
+func CheckReplaceEntry(path string, info, parent os.FileInfo) error {
+	return eligibleMoveSource(path, info, parent)
+}
+
 func replaceWith(ctx context.Context, request ReplaceRequest, ops movePrimitives) (Result, error) {
 	r, err := request.Request.validate(ctx)
 	if err != nil {
 		return Result{}, r.failure(PhaseValidate, err)
 	}
+	r.ExpectedSource = request.ExpectedSource
 	if request.ExpectedDestination == nil {
 		return Result{}, r.failure(PhaseValidate, errors.New("missing confirmed replacement destination"))
 	}

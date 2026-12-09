@@ -14,11 +14,18 @@ import (
 var ErrSaveUnsupported = errors.New("safe file replacement is unsupported")
 var ErrSaveConflict = errors.New("the file changed on disk since it was opened")
 
+// EditorSaveWarning reports a verified save with a replacement recovery warning.
+type EditorSaveWarning struct{ Err error }
+
+func (w *EditorSaveWarning) Error() string { return w.Err.Error() }
+func (w *EditorSaveWarning) Unwrap() error { return w.Err }
+
 type EditorFile struct {
 	path        string
 	limit       int64
 	directory   *os.Root
 	baseline    editorSnapshot
+	parent      fs.FileInfo
 	unavailable error
 	mu          sync.Mutex
 }
@@ -45,6 +52,13 @@ func (s FilesystemSession) OpenEditorFile(logicalPath string, limit int64) (*Edi
 		return nil, nil, err
 	}
 	return openEditorFile(root.FS, logicalPath, limit)
+}
+
+// SnapshotInfo returns the metadata of the opened or most recently saved file.
+func (f *EditorFile) SnapshotInfo() fs.FileInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.baseline.info
 }
 
 func (f *EditorFile) SaveUnavailable() error {
@@ -75,4 +89,15 @@ func (f *EditorFile) Close() error {
 	err := f.directory.Close()
 	f.directory = nil
 	return err
+}
+
+func (f *EditorFile) removeStagingFile(name string, created fs.FileInfo) error {
+	info, err := f.directory.Lstat(name)
+	if err == nil && os.SameFile(info, created) {
+		err = f.directory.Remove(name)
+	}
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return fmt.Errorf("remove temporary file: %w", err)
 }

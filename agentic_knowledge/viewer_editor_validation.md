@@ -56,3 +56,13 @@ runs of three iterations.
 
 The allocation figures are cumulative bytes allocated per operation. The
 search case allocated about 2.1 KiB per operation on both runtimes.
+
+## Recoverable 9front save follow-up
+
+On December 8, 2026, the Plan 9 AMD64 cross-build and the fileops, model,
+commander, controller, publisher, and registry suites passed on 9front
+in QEMU. Native tests covered repeated saves, mode and ownership
+preservation, conflicts before and during staging, short writes, journal
+failure and retry, bound-file refusal, and rollback after a failed sibling
+publication. The simulated Editor tests exercised F2, Ctrl+S, footer
+click, and save on exit. The macOS race-enabled suite also passed.

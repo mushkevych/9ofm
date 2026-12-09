@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tview "codeberg.org/tslocum/cview"
@@ -30,6 +31,7 @@ type namespaceExplorer struct {
 	fallback       string
 	readError      error
 	activeDetail   string
+	retiring       sync.WaitGroup
 }
 
 const (
@@ -88,17 +90,12 @@ func (app *Application) addNamespaceHeader() {
 	explorer.header.SetSelectedFunc(open)
 	app.theme.StyleHeaderButton(explorer.header)
 	app.flexLayout.AddItem(explorer.header, 1, 0, false)
-	app.closeNamespace = func() {
+	app.closeNamespace = func(searchDone <-chan struct{}) {
 		if explorer.picker != nil {
 			explorer.picker.close()
 		}
-		if explorer.active != nil {
-			explorer.active.Close()
-			select {
-			case <-explorer.active.done:
-			case <-time.After(exportTimeout):
-			}
-		}
+		explorer.retire(explorer.active, searchDone)
+		explorer.retiring.Wait()
 	}
 	app.namespaceKey = func(event *tcell.EventKey) bool {
 		if picker := explorer.picker; picker != nil {
@@ -114,6 +111,25 @@ func (app *Application) addNamespaceHeader() {
 		}
 		return false
 	}
+}
+
+func (e *namespaceExplorer) retire(export *namespaceExport, searchDone <-chan struct{}) {
+	if export == nil {
+		return
+	}
+	if searchDone == nil {
+		export.Close()
+	}
+	e.retiring.Go(func() {
+		if searchDone != nil {
+			<-searchDone
+			export.Close()
+		}
+		select {
+		case <-export.done:
+		case <-time.After(exportTimeout):
+		}
+	})
 }
 
 func (e *namespaceExplorer) updateHeader() {
@@ -719,7 +735,7 @@ func (p *namespacePicker) openExport(ctx context.Context, process processIdentit
 		p.showError(ctx, err)
 		return
 	}
-	filesystem := model.NewReadOnlyDirectorySession(export)
+	filesystem := model.NewPlan9DirectorySession(export)
 	views, fallback, err := loadExportPaneViews(filesystem, history.pathsFor(expected))
 	if err == nil {
 		err = validateNamespaceAttachment(process, service, expected, registration)
@@ -759,17 +775,16 @@ func (p *namespacePicker) openExport(ctx context.Context, process processIdentit
 		}
 		e.updateHeader()
 		export.onAvailability = func(err error) {
-			if e.active != export {
-				return
-			}
-			e.readError = err
-			e.updateHeader()
+			e.app.tviewApp.QueueUpdateDraw(func() {
+				if e.active == export {
+					e.readError = err
+					e.updateHeader()
+				}
+			})
 		}
-		e.app.installFilesystem(filesystem, views)
+		searchDone := e.app.installFilesystem(filesystem, views)
 		e.closePicker()
-		if old != nil {
-			old.Close()
-		}
+		e.retire(old, searchDone)
 	})
 }
 
@@ -800,10 +815,10 @@ func (p *namespacePicker) returnLocal() {
 			old := e.active
 			e.rememberPaths()
 			e.active, e.readError = nil, nil
-			e.app.installFilesystem(local, views)
+			searchDone := e.app.installFilesystem(local, views)
 			e.updateHeader()
 			e.closePicker()
-			old.Close()
+			e.retire(old, searchDone)
 		})
 	}()
 }

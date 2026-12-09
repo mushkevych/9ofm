@@ -39,8 +39,9 @@ On 9front, use paths visible under `/` in your current namespace. To browse a
 device tree by its `#` name, bind it to a directory first and open that directory.
 
 Press `F3` or click **VIEW** to open the selected UTF-8 file in the read-only
-viewer. Press `F3` or `Ctrl+F` for case-sensitive literal search. Use `F7` and
-`F8` to move between matches, and `F10`, `Esc`, or **EXIT** to return.
+viewer. In both the Viewer and Editor, press `F3` (**Find**) or `Ctrl+F` to
+find case-sensitive literal text. Use `F7` and `F8` to move between matches,
+and `F10`, `Esc`, or **EXIT** to return.
 `Ctrl+E` opens the static editor preview.
 
 In both the viewer and editor, use `F5`, `Ctrl+G`, or **GOTO** to jump
@@ -90,10 +91,51 @@ loaded or last-saved version. The check is optimistic. Another process can
 still change the file between the final check and replacement. A reported
 conflict leaves the buffer available so you can recover your edits.
 
-Saving is unavailable on 9front and mounted 9P filesystems. Plan 9's
-`wstat` rejects a rename over an existing name, and Go's Plan 9 rename
-removes the destination before attempting that operation. On those
-filesystems the editor offers **Discard** and **Cancel**.
+On 9front, the editor saves eligible files in the current namespace using
+the same backup and recovery journal as F6 Replace. The save stages a
+sibling file, checks that its bytes, permissions, owner, and group are
+correct, moves the original to a backup, then publishes the staged file.
+This sequence is non-atomic. If publication fails and the original name is
+available, 9ofm attempts to restore the backup. Recovery messages identify
+any retained paths. The journal location is set by `9OFM_RECOVERY_DIR`.
+
+Read-only attached exports, separately bound files, and synthetic entries
+are ineligible for saving. A writable 9P server must support the staging
+and exclusive rename operations. If a save cannot be verified, the
+Editor retains your modified buffer.
+
+## File Search
+
+Press **F11 Search** in the file manager to find file and directory names
+in the active filesystem context. Choose a root, a glob, literal substring,
+or regular expression, and whether to include subdirectories, hidden
+entries, and system or device trees. Press **Enter** in the root or pattern
+field or choose **Start Search**. The full-width results panel updates as
+matches arrive.
+
+In results, **Enter** locates the current entry in its originating pane.
+**F3 View** and **F4 Edit** open that entry. **F9 Sort** changes the order,
+and **Left/Right** scroll long paths. **F10 Back** returns to the file
+manager and leaves the search running. Use **F9 Results** in the file
+manager to reopen it, including in 9front `vt` and Drawterm. **Ctrl+F11**
+also works if the terminal sends that combination. **F11 Search** from
+results reopens the previous query.
+
+**Insert** toggles the current row's mark and **Ctrl+A** marks the results
+received so far. **F2 Rename** applies to one entry. **F5 Copy**, **F6 Move**,
+and **F8 Delete** act on marked entries, or on the current row when nothing
+is marked. Copy and Move default to the opposite pane. File changes require
+the search to finish or cancel first. Attached read-only 9P contexts allow
+locating and viewing. Detaching the context discards its results.
+
+**Esc** requests cancellation and keeps the results already received.
+The UI shows **Cancelling** until the current filesystem request returns.
+A blocked native namespace call can leave cancellation pending indefinitely.
+The attached 9P helper times out after 10 seconds per active request and
+shares its request queue with pane reads. Its directory listing is read in
+full before search limits apply. Search retains up to 100,000 matches and
+stops at one million entries or 100,000 directories. Paths deeper than 128
+levels below the root are pruned.
 
 ## Moving files
 

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
+	"github.com/mushkevych/9ofm/filesearch"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -247,30 +249,33 @@ func (c *FilePanelController) GetSelectedFileNode() *model.FileNode {
 	return node
 }
 
-func (c *FilePanelController) ReadSelectedFile(limit int64) (string, []byte, error) {
-	path, err := c.selectedPath()
+// LocateSearchResult opens the containing directory and highlights the result.
+func (c *FilePanelController) LocateSearchResult(result filesearch.Result) error {
+	if err := c.filesystem.ValidateSearchResult(result); err != nil {
+		return err
+	}
+	tree, err := c.filesystem.ReadFileTree(path.Dir(result.FullPath))
 	if err != nil {
-		return "", nil, err
+		return err
 	}
-	data, err := c.filesystem.ReadViewerFile(path, limit)
-	return path, data, err
-}
-
-func (c *FilePanelController) OpenSelectedEditorFile(limit int64) (string, *model.EditorFile, []byte, error) {
-	path, err := c.selectedPath()
+	fileView, err := view.NewFileTreeView(tree)
 	if err != nil {
-		return "", nil, nil, err
+		return err
 	}
-	file, data, err := c.filesystem.OpenEditorFile(path, limit)
-	return path, file, data, err
-}
-
-func (c *FilePanelController) selectedPath() (string, error) {
-	node := c.GetSelectedFileNode()
-	if node == nil {
-		return "", fmt.Errorf("select a file")
+	_, nodes := tree.StringArrayBetween(0, tree.VisibleSize())
+	for index, node := range nodes {
+		if node.AbsPath() == result.FullPath {
+			if err := c.filesystem.ValidateSearchResult(result); err != nil {
+				return err
+			}
+			c.ftv = fileView
+			c.renderTable()
+			c.table.SetOffset(index+1, 0)
+			c.table.Select(index+1, 0)
+			return nil
+		}
 	}
-	return node.AbsPath(), nil
+	return fmt.Errorf("search result is missing from its containing directory")
 }
 
 func (c *FilePanelController) RefreshKeepingSelection() error {

@@ -146,17 +146,6 @@ func (f *EditorFile) save(data []byte, write func(*os.File, []byte) (int, error)
 	return nil
 }
 
-func (f *EditorFile) removeStagingFile(name string, created fs.FileInfo) error {
-	info, err := f.directory.Lstat(name)
-	if err == nil && os.SameFile(info, created) {
-		err = f.directory.Remove(name)
-	}
-	if err == nil || errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return fmt.Errorf("remove temporary file: %w", err)
-}
-
 func (f *EditorFile) stage(temp *os.File, data []byte, write func(*os.File, []byte) (int, error)) (editorSnapshot, error) {
 	n, err := write(temp, data)
 	if err != nil {

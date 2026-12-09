@@ -35,6 +35,8 @@ type FxxController struct {
 	targetFilePanel *FilePanelController
 	openViewer      func()
 	openEditor      func()
+	baseActions     []view.Action
+	mutationGuard   func() error
 }
 
 func NewFxxController(app *tview.Application, pages *tview.Pages) *FxxController {
@@ -64,9 +66,23 @@ func NewFxxController(app *tview.Application, pages *tview.Pages) *FxxController
 			},
 		})
 	}
+	c.baseActions = actions
 	c.bar = view.NewActionBar(c.theme, actions...)
 	c.graphicElement = c.bar
 	return c
+}
+
+func (c *FxxController) SetSearchActions(search, results func()) {
+	actions := append([]view.Action(nil), c.baseActions...)
+	if results != nil {
+		back := len(actions) - 1
+		actions = append(actions, actions[back])
+		actions[back] = view.Action{Key: tcell.KeyF9, Label: "F9 Results", ShortLabel: "F9 Res", Run: results,
+			Enabled: func() bool { return !c.BlocksContextChanges() && c.modalPage == "" }}
+	}
+	actions = append(actions, view.Action{Key: tcell.KeyF11, Label: "F11 Search", ShortLabel: "F11 Srch", Run: search,
+		Enabled: func() bool { return !c.BlocksContextChanges() && c.modalPage == "" }})
+	c.bar.SetActions(actions...)
 }
 
 func (c *FxxController) viewFile() error {
@@ -155,9 +171,20 @@ type fileOperation struct {
 	sourceRevision, targetRevision uint64
 	path                           string
 	info                           os.FileInfo
+	focus                          tview.Primitive
+	after                          func(destination string, result fileops.Result, err error)
+}
+
+func (c *FxxController) SetMutationGuard(guard func() error) {
+	c.mutationGuard = guard
 }
 
 func (c *FxxController) captureFileOperation(selectEntry bool) (fileOperation, error) {
+	if c.mutationGuard != nil {
+		if err := c.mutationGuard(); err != nil {
+			return fileOperation{}, err
+		}
+	}
 	source, target := c.sourceFilePanel, c.targetFilePanel
 	if source == nil || target == nil {
 		return fileOperation{}, fmt.Errorf("no active file pane")
@@ -193,6 +220,13 @@ func (c *FxxController) captureFileOperation(selectEntry bool) (fileOperation, e
 	}, nil
 }
 
+func (op fileOperation) restoreFocus() tview.Primitive {
+	if op.focus != nil {
+		return op.focus
+	}
+	return op.source.GraphicElement()
+}
+
 func (op fileOperation) validateContext() error {
 	if op.source.ReadOnly() || op.target.ReadOnly() ||
 		op.source.filesystemRevision != op.sourceRevision || op.target.filesystemRevision != op.targetRevision {
@@ -213,7 +247,7 @@ func (op fileOperation) validateLocalSource() error {
 }
 
 func (c *FxxController) confirmFileOperation(formID string, modal *view.Dialog, op fileOperation, apply func() error, replace ...func() error) {
-	focus := op.source.GraphicElement()
+	focus := op.restoreFocus()
 	modal.AddButtons([]string{"OK", "Cancel"})
 	if formID == "formReplace" || formID == "formRmdir" {
 		modal.SetFocus(modal.GetForm().GetFormItemCount() + 1)
@@ -274,10 +308,18 @@ func (c *FxxController) F2() error {
 	if err != nil {
 		return err
 	}
+	c.renameFile(op)
+	return nil
+}
+
+func (c *FxxController) renameFile(op fileOperation) {
 	label := "Rename :"
 	name := filepath.Base(op.path)
 	modal := view.NewDialog(c.theme, c.theme.Content)
 	modal.SetTitle("Rename: " + tview.Escape(view.SingleLine(name)))
+	if op.focus != nil {
+		modal.SetText(tview.Escape(fmt.Sprintf("Current namespace\nFrom %q", op.path)))
+	}
 	modal.GetForm().AddInputField(label, name, 20, nil, nil)
 	destination := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField)
 	c.confirmFileOperation("formRename", modal, op, func() error {
@@ -286,12 +328,14 @@ func (c *FxxController) F2() error {
 			return err
 		}
 		result, err := fileops.Rename(context.Background(), op.request(target))
+		if op.after != nil {
+			return op.refreshResult(target, result, err)
+		}
 		if err != nil || !result.Changed {
 			return err
 		}
 		return op.refreshAffected()
 	})
-	return nil
 }
 
 func (c *FxxController) F5() error {
@@ -307,11 +351,19 @@ func (c *FxxController) sendFileOperation(formID, action string, apply func(cont
 	if err != nil {
 		return err
 	}
+	c.transferFile(op, formID, action, apply)
+	return nil
+}
+
+func (c *FxxController) transferFile(op fileOperation, formID, action string, apply func(context.Context, fileops.Request) (fileops.Result, error)) {
 	name := filepath.Base(op.path)
 	directory := op.target.GetPwd()
 	label := action + " to"
 	modal := view.NewDialog(c.theme, c.theme.Content)
 	modal.SetTitle(action + ": " + tview.Escape(view.SingleLine(name)))
+	if op.focus != nil {
+		modal.SetText(tview.Escape(fmt.Sprintf("Current namespace\nFrom %q", op.path)))
+	}
 	modal.GetForm().AddInputField(label, filepath.Join(directory, name), 20, nil, nil)
 	destination := modal.GetForm().GetFormItemByLabel(label).(*tview.InputField)
 	run := func() error {
@@ -335,7 +387,6 @@ func (c *FxxController) sendFileOperation(formID, action string, apply func(cont
 	} else {
 		c.confirmFileOperation(formID, modal, op, run)
 	}
-	return nil
 }
 
 func (c *FxxController) confirmReplace(op fileOperation, target string) error {
@@ -351,13 +402,9 @@ func (c *FxxController) confirmReplace(op fileOperation, target string) error {
 	modal.SetText(tview.Escape(fmt.Sprintf(
 		"Move %q to %q and replace the existing file? Replacement uses a backup and is not atomic.", op.path, target)))
 	c.confirmFileOperation("formReplace", modal, op, func() error {
-		directory := os.Getenv("9OFM_RECOVERY_DIR")
-		if directory == "" {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			directory = filepath.Join(home, ".9ofm", "recovery")
+		directory, err := fileops.RecoveryDirectory()
+		if err != nil {
+			return err
 		}
 		request := fileops.ReplaceRequest{Request: op.request(target), ExpectedDestination: info, JournalDirectory: directory}
 		return c.runOperation("Replace", target, op, func(ctx context.Context) (fileops.Result, error) {
@@ -395,20 +442,25 @@ func (c *FxxController) F8() error {
 	if err != nil {
 		return err
 	}
+	c.removeFile(op)
+	return nil
+}
+
+func (c *FxxController) removeFile(op fileOperation) {
 	label := "Remove path"
 	modal := view.NewDialog(c.theme, c.theme.Error)
 	modal.SetTitle("Confirm Remove")
 	modal.GetForm().AddInputField(label, op.path, 20, ignoreInput, nil)
 	c.confirmFileOperation("formRmdir", modal, op, func() error {
-		if err := op.validateLocalSource(); err != nil {
-			return err
+		result, err := fileops.Remove(context.Background(), op.path, op.info)
+		if op.after != nil {
+			return op.refreshResult("", result, err)
 		}
-		if err := os.Remove(op.path); err != nil {
+		if err != nil {
 			return err
 		}
 		return op.source.Refresh()
 	})
-	return nil
 }
 
 func (c *FxxController) F10() error {
@@ -440,6 +492,13 @@ func (c *FxxController) showError(err error, focus tview.Primitive) {
 	modal.AddButtons([]string{"OK"})
 	modal.SetDoneFunc(func(int, string) { c.closeModal() })
 	c.showModalForm("fileOperationError", modal, focus)
+}
+
+// DismissModalFor closes a pending dialog owned by an invalidated view.
+func (c *FxxController) DismissModalFor(focus tview.Primitive) {
+	if c.restoreFocus == focus && c.modalPage != "" && !c.OperationActive() {
+		c.closeModal()
+	}
 }
 
 func (c *FxxController) closeModal() {

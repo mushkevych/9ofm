@@ -3,6 +3,7 @@ package commander
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/mushkevych/9ofm/commander/controller"
 	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
+	"github.com/mushkevych/9ofm/filesearch"
 )
 
 const editorPreviewPage = "editorPreview"
@@ -54,7 +56,25 @@ func (app *Application) openSelectedText(editing bool) {
 		return
 	}
 	panel := app.activeFilePanel
-	focus := panel.GraphicElement()
+	node := panel.GetSelectedFileNode()
+	if node == nil {
+		app.showFileError("", editing, fmt.Errorf("select a file"), panel.GraphicElement())
+		return
+	}
+	app.openText(node.AbsPath(), editing, nil)
+}
+
+func (app *Application) openText(path string, editing bool, result *filesearch.Result) {
+	from, _ := app.pages.GetFrontPage()
+	focus := app.tviewApp.GetFocus()
+	filesystem := app.filesystem
+	searchSession := app.fileSearch.session
+	if editing {
+		if err := app.guardSearchMutation(); err != nil {
+			app.showViewerError(err.Error(), focus)
+			return
+		}
+	}
 	limit := model.DefaultViewerLimit
 	if value := os.Getenv("9OFM_VIEW_MAX_BYTES"); value != "" {
 		var err error
@@ -65,15 +85,31 @@ func (app *Application) openSelectedText(editing bool) {
 		}
 	}
 	var (
-		path string
 		data []byte
 		file *model.EditorFile
 		err  error
 	)
+	if result != nil {
+		if err := filesystem.ValidateSearchResult(*result); err != nil {
+			app.showFileError(path, editing, err, focus)
+			return
+		}
+	}
 	if editing {
-		path, file, data, err = panel.OpenSelectedEditorFile(limit)
+		file, data, err = filesystem.OpenEditorFile(path, limit)
 	} else {
-		path, data, err = panel.ReadSelectedFile(limit)
+		data, err = filesystem.ReadViewerFile(path, limit)
+	}
+	if err == nil && result != nil {
+		err = filesystem.ValidateSearchResult(*result)
+		if file != nil {
+			if info := file.SnapshotInfo(); err == nil && info != nil && !result.MatchesSnapshot(info) {
+				err = fmt.Errorf("search result changed while opening it")
+			}
+			if err != nil {
+				err = errors.Join(err, file.Close())
+			}
+		}
 	}
 	if err != nil {
 		app.showFileError(path, editing, err, focus)
@@ -84,20 +120,36 @@ func (app *Application) openSelectedText(editing bool) {
 	search := func(query string, submit func(string)) {
 		app.showViewerSearch(query, submit, page)
 	}
+	returnTo := func() tview.Primitive {
+		if app.filesystem.ContextID() != filesystem.ContextID() ||
+			(result != nil && app.fileSearch.session != searchSession) {
+			return app.activeFilePanel.GraphicElement()
+		}
+		return focus
+	}
 	closePage := func() {
-		app.pages.SwitchToPage(mainPage)
 		app.pages.RemovePage(pageName)
-		app.tviewApp.SetFocus(focus)
+		destination := from
+		if result != nil && app.fileSearch.session != searchSession {
+			destination = mainPage
+		}
+		app.pages.SwitchToPage(destination)
+		restore := returnTo()
+		app.tviewApp.SetFocus(restore)
 		if file != nil {
 			app.editorFile = nil
 			if err := file.Close(); err != nil {
-				app.showViewerError("Cannot close editor directory\n"+err.Error(), focus)
+				app.showViewerError("Cannot close editor directory\n"+err.Error(), restore)
 			}
 		}
 	}
 	if editing {
 		pageName = fileEditorPage
 		save := func(closeAfter bool) {
+			if app.filesystem.ContextID() != filesystem.ContextID() {
+				app.showViewerError("The editor filesystem has been detached.", page)
+				return
+			}
 			if err := file.SaveUnavailable(); err != nil {
 				app.showViewerError(err.Error(), page)
 				return
@@ -105,19 +157,27 @@ func (app *Application) openSelectedText(editing bool) {
 			if !page.Dirty() {
 				return
 			}
-			if err := file.Save(page.EditedBytes()); err != nil {
-				app.showViewerError("Cannot save "+path+"\n"+err.Error(), page)
+			saveErr := file.Save(page.EditedBytes())
+			var warning *model.EditorSaveWarning
+			if saveErr != nil && !errors.As(saveErr, &warning) {
+				app.showViewerError("Cannot save "+path+"\n"+saveErr.Error(), page)
 				return
 			}
 			page.MarkSaved()
 			refreshErr := app.refreshSavedFile(path)
+			if result != nil && app.fileSearch.session == searchSession {
+				app.refreshEditedResult(*result, file.SnapshotInfo())
+			}
 			var restore tview.Primitive = page
 			if closeAfter {
 				closePage()
-				restore = focus
+				restore = returnTo()
 			}
 			if refreshErr != nil {
-				app.showViewerError("File saved. Refresh failed.\n"+refreshErr.Error(), restore)
+				refreshErr = fmt.Errorf("refresh failed: %w", refreshErr)
+			}
+			if err := errors.Join(saveErr, refreshErr); err != nil {
+				app.showViewerError("File saved.\n"+err.Error(), restore)
 			}
 		}
 		page, err = view.NewFileEditor(path, string(data), search, func(query string, submit func(string, string)) {
@@ -159,7 +219,7 @@ func (app *Application) showFileError(path string, editing bool, err error, focu
 	if editing {
 		action = "edit"
 	}
-	message := strings.TrimSpace(fmt.Sprintf("Cannot %s %s", action, path))
+	message := strings.TrimSpace(fmt.Sprintf("Cannot %s %s", action, view.SingleLine(path)))
 	app.showViewerError(message+"\n"+err.Error(), focus)
 }
 
@@ -194,6 +254,18 @@ func (app *Application) refreshSavedFile(path string) error {
 	return err
 }
 
+func (app *Application) refreshEditedResult(result filesearch.Result, info fs.FileInfo) {
+	results := app.fileSearch.session.Report.Results
+	for i := range results {
+		if results[i].ContextID == result.ContextID && results[i].FullPath == result.FullPath {
+			results[i].Info = info
+			panel := app.fileSearch.results
+			panel.SetSort(panel.SortOrder())
+			return
+		}
+	}
+}
+
 func (app *Application) showEditorReplace(query string, submit func(string, string), focus tview.Primitive) {
 	dialog := view.NewDialog(app.theme, app.theme.Content)
 	dialog.SetText("Replace all literal matches")
@@ -224,7 +296,7 @@ func (app *Application) showViewerError(message string, focus tview.Primitive) {
 }
 
 func (app *Application) showViewerSearch(query string, submit func(string), focus tview.Primitive) {
-	app.showEditorPrompt("Find literal text", "Search ", query, "Find", submit, focus)
+	app.showEditorPrompt("Find literal text", "Find ", query, "Find", submit, focus)
 }
 
 func (app *Application) showEditorPrompt(title, label, value, action string, submit func(string), focus tview.Primitive) {
