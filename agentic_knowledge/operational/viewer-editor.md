@@ -7,14 +7,14 @@ the check. The isolated guest booted into rio and accepted an authenticated
 text-mode Drawterm session. The graphical smoke test ran inside native rio
 with `vt -xbr`.
 
-## Automated results
+## December 6 automated results
 
 - macOS ARM64 build, race-enabled tests, and Plan 9 AMD64 cross-build passed.
 - The commander, model, and view test binaries ran on 9front AMD64. The
   view suite uses the golden files under `commander/view/testdata` in its
   working directory. The native terminal tests cover cursor-shape
   filtering and live versus fixed dimensions.
-- The native model tests cover Plan 9 save refusal and read-only 9P
+- The native model tests at this revision covered Plan 9 save refusal and read-only 9P
   exports. The macOS tests exercise successful replacement, external
   conflicts, and write failure cleanup.
 
@@ -35,7 +35,7 @@ with `vt -xbr`.
 - Native `vt` handles mouse input locally. The viewer and editor
   keyboard shortcuts remain available. Terminal-protocol mouse clicks are
   covered by simulated input. Bracketed paste is unsupported.
-- Plan 9 save requests fail with the application’s safe-replacement error.
+- On the December 6 build, Plan 9 save requests failed with the application’s safe-replacement error.
   The editor keeps the modified buffer available and offers Discard and
   Cancel on exit. This held on the local disk and mounted 9P export. An
   external append to the local file survived the refused save. The editor

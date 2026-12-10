@@ -219,27 +219,14 @@ reads share that gate. A blocked system call on a native mount in the local
 namespace has no search-imposed deadline. The UI can still handle input
 while the worker waits. Another search cannot start until that worker exits.
 
-### Performance reproduction
+### Performance measurements
 
 The guest ran the AMD64 9front kernel dated July 30, 2026 with bootfs
 fingerprint `0368af54765999c0feb827d1038ac2c575379162`. QEMU 11.1.3 used
 TCG, one virtual CPU and 768 MiB RAM on Apple Silicon macOS 26.6.2.
-The binaries were cross-compiled with Go 1.27.4. The fixture is a recursive
-glob `*` over empty files in a disposable local `ramfs`, with at most
-512 files per directory. Fixture creation is outside the reported search
-time. Compile on the host and run the test in the guest with the following
-commands, using a fresh mount per invocation.
+The binaries were cross-compiled with Go 1.27.4.
 
-```sh
-GOOS=plan9 GOARCH=amd64 go test -c -o controller.test ./commander/controller
-```
-
-```rc
-mkdir /tmp/search-perf
-ramfs -m /tmp/search-perf
-9OFM_SEARCH_PERF_ROOT=/tmp/search-perf 9OFM_SEARCH_PERF_FILES=100001 ./controller.test -test.run TestNativeSearchPerformance -test.v -test.timeout 6m
-unmount /tmp/search-perf
-```
+See the [search performance runbook](../project/search-performance.md) to reproduce these measurements.
 
 The probe uses the native search worker and renders actual result rows in
 discovery order to tcell's in-memory terminal at 80×36 and 120×48. It

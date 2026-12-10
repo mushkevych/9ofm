@@ -30,13 +30,15 @@ window for `vt -xbr` and check its cell dimensions with `echo $COLS $LINES`
 in the `vt` shell before launching 9ofm. 9ofm follows the reported size as
 the window changes.
 
-![Graphite file manager in native 9front vt](agentic_knowledge/screenshots/graphite-file-manager.png)
+![Graphite file manager in native 9front vt](agentic_knowledge/components/terminal-ui/screenshots/graphite-file-manager.png)
 
-[View the read-only viewer in native 9front vt](agentic_knowledge/screenshots/graphite-viewer.png).
+[View the read-only viewer in native 9front vt](agentic_knowledge/components/terminal-ui/screenshots/graphite-viewer.png).
 Both images were captured from native 9front `vt -xbr` in rio.
 
 On 9front, use paths visible under `/` in your current namespace. To browse a
 device tree by its `#` name, bind it to a directory first and open that directory.
+
+## Viewer and editor
 
 Press `F3` or click **VIEW** to open the selected UTF-8 file in the read-only
 viewer. In both the Viewer and Editor, press `F3` (**Find**) or `Ctrl+F` to
@@ -62,7 +64,7 @@ as a line break and leaves the source bytes intact.
 
 The viewer rejects known device, control, and stream paths, including
 `/dev`, `/proc`, and, on Plan 9, `/net`, `/net.alt`, `/srv`, `/env`, and `/fd`.
-The reconstructed namespace helper applies its existing 10-second timeout.
+The attached 9P helper times out active requests after 10 seconds.
 A directly mounted filesystem can expose a blocking read as a regular file
 at an ordinary path. Those local reads are synchronous and have no timeout.
 
@@ -238,15 +240,18 @@ On 9front, press `Ctrl+N` to open the Context Viewer. Press `F3` or
 Build the companion with `go build -o 9ofm-export ./cmd/9ofm-export` and
 run `./9ofm-export name /path/to/tree` from the namespace you want to share.
 Use `F4` to open the attachment prompt and confirm the printed endpoint.
-See [publishing and browsing an export](agentic_knowledge/namespace_explorer.md#publish-and-browse-an-export)
+See [publishing and browsing an export](agentic_knowledge/project/publish-namespace-export.md)
 for startup and cleanup details.
-See [Drawterm setup](agentic_knowledge/drawterm_setup.md) for the macOS connection.
-See [viewer and editor validation](agentic_knowledge/viewer_editor_validation.md) for tested
+See [Drawterm setup](agentic_knowledge/project/drawterm.md) for the macOS connection.
+See [viewer and editor validation](agentic_knowledge/operational/viewer-editor.md) for tested
 prior terminal capabilities and outstanding runtime checks.
-See [Graphite validation](agentic_knowledge/ui_refinement_validation.md) for
+See [Graphite validation](agentic_knowledge/operational/terminal-ui.md) for
 the UI geometry, color, and native 9front results.
 
 ## Development checks
+
+Component design, project guidance, and operational records are indexed in the
+[project knowledge base](agentic_knowledge/README.md).
 
 Run these commands from the repository root in a host shell.
 
@@ -314,7 +319,7 @@ Build the transferable binaries on the host with
 the output directory.
 
 Record host coverage and native test results separately in the
-[file operation safety log](agentic_knowledge/9ofm_file_operations_log.md).
+[file operation safety log](agentic_knowledge/operational/file-operations.md).
 Use disposable fixtures for file mutation tests. The mock-terminal tests
 exercise key and mouse dispatch. A serial or graphical terminal smoke test
 exercises the terminal's own input and restoration behavior.
