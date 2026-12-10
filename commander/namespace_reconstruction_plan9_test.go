@@ -3,6 +3,7 @@ package commander
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,15 +24,26 @@ type reconstructionView struct {
 func readReconstructionView(root string) reconstructionView {
 	read := func(name string) string {
 		data, err := os.ReadFile(filepath.Join(root, name))
-		if err != nil {
+		if os.IsNotExist(err) {
 			return ""
 		}
+		if err != nil {
+			return err.Error()
+		}
 		return string(data)
+	}
+	mountMarker := func(dir, marker, other string) string {
+		_, err := os.Stat(filepath.Join(root, dir, other))
+		if !os.IsNotExist(err) {
+			return fmt.Sprintf("unexpected lookup of %s/%s: %v", dir, other, err)
+		}
+		return read(filepath.Join(dir, marker))
 	}
 	cwd, _ := os.Getwd()
 	return reconstructionView{
 		Cwd: cwd, Bind: read("alias/marker"), Union: read("union/marker"),
-		Lower: read("union/lower"), Named: read("named/marker"), Private: read("private/marker"),
+		Lower: read("union/lower"), Named: mountMarker("named", "named-only", "private-only"),
+		Private: mountMarker("private", "private-only", "named-only"),
 	}
 }
 
@@ -81,14 +93,15 @@ func setUpProbeNamespace(root, service string) error {
 
 func TestNamespaceReconstruction(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"source", "alias", "front", "union", "named", "private", "export"} {
+	for _, name := range []string{"source", "alias", "front", "union", "named", "private", "export", "unposted"} {
 		if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for name, content := range map[string]string{
 		"source/marker": "bound", "alias/marker": "local", "union/marker": "back",
-		"front/marker": "front", "union/lower": "lower", "export/marker": "mounted",
+		"front/marker": "front", "union/lower": "lower",
+		"export/named-only": "named export", "unposted/private-only": "unnamed export",
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
 			t.Fatal(err)
@@ -96,7 +109,7 @@ func TestNamespaceReconstruction(t *testing.T) {
 	}
 
 	client := startReconstructionExporter(t, filepath.Join(root, "export"))
-	private := startReconstructionExporter(t, filepath.Join(root, "export"))
+	private := startReconstructionExporter(t, filepath.Join(root, "unposted"))
 
 	service := "/srv/" + filepath.Base(filepath.Dir(root))
 	post, err := os.OpenFile(service, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -144,36 +157,63 @@ func TestNamespaceReconstruction(t *testing.T) {
 	}
 	want := reconstructionView{
 		Cwd: filepath.Join(root, "alias"), Bind: "bound", Union: "front",
-		Lower: "lower", Named: "mounted", Private: "mounted",
+		Lower: "lower", Named: "named export", Private: "unnamed export",
 	}
 	if live != want {
 		t.Fatalf("live view = %+v, want %+v", live, want)
 	}
 
 	proc := fmt.Sprintf("/proc/%d", target.Process.Pid)
+	info, err := os.Stat(proc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := namespaceProcessIdentity(fmt.Sprint(target.Process.Pid), info)
 	snapshot, err := os.ReadFile(proc + "/ns")
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoints, srvErr := os.ReadDir(proc + "/srv")
-	t.Logf("process mount channels: %d entries, error %v", len(endpoints), srvErr)
+	registry := proc + "/srv"
+	entries, err := os.ReadDir(registry)
+	switch {
+	case err == nil:
+		t.Logf("mount-channel registry readable: %d entries", len(entries))
+	case errors.Is(err, os.ErrNotExist):
+		t.Logf("mount-channel registry absent: %v", err)
+	case errors.Is(err, os.ErrPermission):
+		t.Logf("mount-channel registry access denied: %v", err)
+	default:
+		t.Fatalf("indeterminate registry lookup: %v", err)
+	}
 
 	// Replay only fixture operations onto the caller's base namespace. The full
 	// snapshot is also probed, but it can contain unrelated boot or terminal mounts.
 	var operations []string
-	var privateMount string
-	for line := range strings.SplitSeq(string(snapshot), "\n") {
+	var privateMount namespaceRecord
+	for _, record := range parseNamespaceDescription(string(snapshot)).Records {
 		switch {
-		case strings.Contains(line, filepath.Join(root, "private")):
-			privateMount = line
-		case strings.Contains(line, root+"/"):
-			operations = append(operations, line)
+		case record.Target == filepath.Join(root, "private"):
+			if privateMount.Kind != "" {
+				t.Fatal("ambiguous private mount in fixture")
+			}
+			privateMount = record
+		case strings.HasPrefix(record.Target, root+"/"):
+			operations = append(operations, record.Raw)
 		}
 	}
-	if privateMount == "" {
-		t.Fatal("namespace description omitted the private mount")
+	if privateMount.Kind != "mount" || privateMount.Diagnostic != "" {
+		t.Fatalf("missing or invalid private mount: %+v", privateMount)
 	}
-	t.Logf("private mount description: %s", privateMount)
+	t.Logf("private mount description: %s", privateMount.Raw)
+	if source := privateMount.Source; filepath.Dir(source) == registry && filepath.Clean(source) == source {
+		err := openProbeChannel(source, os.O_RDONLY)
+		t.Logf("open recorded private channel: %s", probeOpenResult(err))
+	} else {
+		t.Log("no per-process channel path recorded for the private mount")
+	}
+	if err := openProbeChannel(service, os.O_RDWR); err != nil {
+		t.Fatalf("open fixture's named service: %v", err)
+	}
 	t.Logf("public fixture namespace:\n%s", strings.Join(operations, "\n"))
 	replay := filepath.Join(root, "replay")
 	if err := os.WriteFile(replay, []byte(strings.Join(operations, "\n")+"\n"), 0600); err != nil {
@@ -188,14 +228,18 @@ func TestNamespaceReconstruction(t *testing.T) {
 		reconstructed.Cwd != want.Cwd {
 		t.Fatalf("replay did not reproduce accessible paths: %+v\n%s", reconstructed, diagnostics)
 	}
+	t.Logf("named channel opened and replayed marker = %q", reconstructed.Named)
 	privateReplay := filepath.Join(root, "private-replay")
-	if err := os.WriteFile(privateReplay, []byte(privateMount+"\n"), 0600); err != nil {
+	if err := os.WriteFile(privateReplay, []byte(privateMount.Raw+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	privateView, diagnostics, err := replayNamespace(binary, root, "-a", "-n", privateReplay)
 	t.Logf("private mount replay reproduced target: %t, error %v\n%s", privateView.Private == want.Private, err, diagnostics)
 	full, diagnostics, err := replayNamespace(binary, root, "-n", proc+"/ns")
 	t.Logf("full replay: %+v, error %v\n%s", full, err, diagnostics)
+	if err := identity.validate(); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := os.Rename(filepath.Join(root, "source"), filepath.Join(root, "renamed")); err != nil {
 		t.Fatal(err)
@@ -204,6 +248,11 @@ func TestNamespaceReconstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(service, 0600)
+	if err := openProbeChannel(service, os.O_RDWR); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("expected permission denial opening live named service: %v", err)
+	} else {
+		t.Logf("named channel after chmod: %s", probeOpenResult(err))
+	}
 	degraded, diagnostics, err := replayNamespace(binary, root, "-ad", "-n", replay)
 	if err != nil {
 		t.Logf("stale bind and denied service rejected: %v\n%s", err, diagnostics)
@@ -219,6 +268,10 @@ func TestNamespaceReconstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped = true
+	if err := identity.validate(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected target identity to disappear after wait: %v", err)
+	}
+	t.Log("target exited and its process directory disappeared")
 	if _, err := os.Stat(proc + "/ns"); !os.IsNotExist(err) {
 		t.Fatalf("expected the exited process namespace to disappear, got %v", err)
 	}
@@ -226,6 +279,27 @@ func TestNamespaceReconstruction(t *testing.T) {
 	t.Logf("exited process replay error: %v\n%s", err, diagnostics)
 	if view := readReconstructionView(root); view.Bind != "local" || view.Union != "back" || view.Named != "" || view.Private != "" {
 		t.Fatalf("probe changed the caller's namespace: %+v", view)
+	}
+}
+
+func openProbeChannel(path string, mode int) error {
+	f, err := os.OpenFile(path, mode, 0)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+func probeOpenResult(err error) string {
+	switch {
+	case err == nil:
+		return "opened"
+	case errors.Is(err, os.ErrPermission):
+		return "access denied: " + err.Error()
+	case errors.Is(err, os.ErrNotExist):
+		return "absent: " + err.Error()
+	default:
+		return "indeterminate: " + err.Error()
 	}
 }
 
