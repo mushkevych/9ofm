@@ -47,7 +47,7 @@ The header shows Local or the 9P context, the operator-associated PID and its un
 
 ## Reconstruction criteria
 
-F7 remains disabled. On tested build 11952, native replay could neither recover an unnamed mount nor reliably report failed binds and missing services. A success status could leave a local entry exposed under the expected target path. Reuse the probe when evaluating capabilities available in a target 9front build. [Probe results and reproduction](../../operational/namespace-reconstruction.md)
+F7 remains disabled. Reconstruction must use interfaces shipped with the target's stock Plan 9 or 9front kernel. Custom kernel patches are outside the scope of 9ofm development, testing, and deployment. On 9front build 11952, native replay timed out on an unnamed mount and reported success after a failed bind exposed a local file. Verify the required capabilities on each target build. [Research plan and native evidence](../../operational/namespace-reconstruction.md)
 
 Require evidence for the target build and supported namespace class before enabling reconstruction:
 
