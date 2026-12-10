@@ -25,7 +25,10 @@ func Replace(ctx context.Context, r ReplaceRequest) (Result, error) {
 
 // CheckReplaceEntry checks whether the file can participate in replacement.
 func CheckReplaceEntry(path string, info, parent os.FileInfo) error {
-	return eligibleMoveSource(path, info, parent)
+	if err := eligibleMoveSource(path, info, parent); err != nil {
+		return err
+	}
+	return checkReplaceBoundary(path)
 }
 
 func replaceWith(ctx context.Context, request ReplaceRequest, ops movePrimitives) (Result, error) {
@@ -55,8 +58,8 @@ func replaceWith(ctx context.Context, request ReplaceRequest, ops movePrimitives
 	if err != nil {
 		return Result{}, r.failure(PhaseValidate, err)
 	}
-	if err := errors.Join(eligibleMoveSource(r.Source, r.ExpectedSource, from.info),
-		eligibleMoveSource(r.Destination, request.ExpectedDestination, to.info)); err != nil {
+	if err := errors.Join(CheckReplaceEntry(r.Source, r.ExpectedSource, from.info),
+		CheckReplaceEntry(r.Destination, request.ExpectedDestination, to.info)); err != nil {
 		return Result{}, r.failure(PhaseValidate, err)
 	}
 	x := replacement{
@@ -94,7 +97,8 @@ type replacement struct {
 
 func (x *replacement) checkBeforeBackup(ctx context.Context) error {
 	return errors.Join(x.from.check(), x.to.check(), verifySnapshot(x.request.Source, x.request.ExpectedSource),
-		verifySnapshot(x.old.path, x.old.info), verifySnapshot(x.incoming.path, x.incoming.info), ctx.Err())
+		verifySnapshot(x.old.path, x.old.info), verifySnapshot(x.incoming.path, x.incoming.info),
+		checkReplaceBoundary(x.old.path), checkReplaceBoundary(x.incoming.path), ctx.Err())
 }
 
 func (x *replacement) run(ctx context.Context) (Result, error) {

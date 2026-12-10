@@ -94,6 +94,9 @@ func (f *EditorFile) checkPlan9Original() error {
 	if err := f.checkPlan9Parent(); err != nil {
 		return err
 	}
+	if err := fileops.CheckReplaceEntry(f.path, f.baseline.info, f.parent); err != nil {
+		return fmt.Errorf("%w: %v", ErrSaveUnsupported, err)
+	}
 	_, current, err := f.readPlan9Snapshot(os.O_RDWR)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

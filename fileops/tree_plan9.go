@@ -21,6 +21,25 @@ func sameTreeDevice(a, b os.FileInfo) bool {
 }
 
 func checkTreeBoundary(source, destinationParent string) error {
+	return checkNamespaceMounts(func(kind, origin, target, flags string) error {
+		// The process root is commonly a union on 9front. A tree rooted
+		// below it must still stay on one device and clear every deeper
+		// namespace boundary.
+		if target == "/" && source != "/" {
+			return nil
+		}
+		insideSource := pathWithin(target, source)
+		overlaps := pathWithin(source, target) || pathWithin(destinationParent, target)
+		ambiguous := strings.ContainsAny(flags, "ab") ||
+			(kind == "bind" && filepath.Clean(origin) != target)
+		if insideSource || (overlaps && ambiguous) {
+			return fmt.Errorf("tree move refuses a bind, union or mount boundary at %q", target)
+		}
+		return nil
+	})
+}
+
+func checkNamespaceMounts(check func(kind, source, target, flags string) error) error {
 	path := fmt.Sprintf("/proc/%d/ns", os.Getpid())
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -47,19 +66,8 @@ func checkTreeBoundary(source, destinationParent string) error {
 		if len(args) < 2 || !filepath.IsAbs(args[1].Text) {
 			return fmt.Errorf("cannot resolve namespace record %q", line)
 		}
-		target := filepath.Clean(args[1].Text)
-		// The process root is commonly a union on 9front. A tree rooted
-		// below it must still stay on one device and clear every deeper
-		// namespace boundary.
-		if target == "/" && source != "/" {
-			continue
-		}
-		insideSource := pathWithin(target, source)
-		overlaps := pathWithin(source, target) || pathWithin(destinationParent, target)
-		ambiguous := strings.ContainsAny(flags, "ab") ||
-			(kind == "bind" && filepath.Clean(args[0].Text) != target)
-		if insideSource || (overlaps && ambiguous) {
-			return fmt.Errorf("tree move refuses a bind, union or mount boundary at %q", target)
+		if err := check(kind, args[0].Text, filepath.Clean(args[1].Text), flags); err != nil {
+			return err
 		}
 	}
 	return nil

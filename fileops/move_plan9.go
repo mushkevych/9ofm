@@ -28,6 +28,16 @@ func eligibleMoveSource(path string, file, parent os.FileInfo) error {
 	return nil
 }
 
+func checkReplaceBoundary(path string) error {
+	path = filepath.Clean(path)
+	return checkNamespaceMounts(func(_, _, target, _ string) error {
+		if path == target {
+			return fmt.Errorf("replacement refuses a file bind or mount at %q: %w", path, errors.ErrUnsupported)
+		}
+		return nil
+	})
+}
+
 func eligibleMoveParent(path string, info os.FileInfo) error {
 	entry, ok := info.Sys().(*syscall.Dir)
 	if !ok || entry.Type != 'M' || entry.Qid.Type != syscall.QTDIR {
