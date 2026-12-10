@@ -60,8 +60,12 @@ func NewFilePanelController(name string, themes ...view.Theme) *FilePanelControl
 			selectedFileName = fileNode.Name
 			fileNode = fileNode.Parent
 		}
-		if err := controller.navigateTo(fileNode); err != nil {
-			log.WithError(err).Error("navigate to ", fileNode.AbsPath())
+		directory := fileNode.AbsPath()
+		if !fileNode.IsDir() && directory != "/" {
+			return
+		}
+		if err := controller.loadDirectory(directory); err != nil {
+			log.WithError(err).Error("navigate to ", directory)
 			return
 		}
 
@@ -135,13 +139,6 @@ func (c *FilePanelController) ReadOnly() bool {
 
 func (c *FilePanelController) Refresh() error {
 	return c.loadDirectory(c.GetPwd())
-}
-
-func (c *FilePanelController) navigateTo(fileNode *model.FileNode) error {
-	if fileNode.IsDir() || fileNode.AbsPath() == "/" {
-		return c.loadDirectory(fileNode.AbsPath())
-	}
-	return nil
 }
 
 func (c *FilePanelController) loadDirectory(path string) error {
