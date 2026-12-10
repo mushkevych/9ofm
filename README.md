@@ -266,43 +266,71 @@ host and Plan 9 AMD64. Coverage writes `.cover/cover.out` for the host
 suite, including controller code exercised through commander tests.
 The HTML report is `.cover/cover.html`.
 
-Cross-compile the native test binaries on the host.
+### Native 9front tests
+
+Run from the repository root on a Linux or macOS host with the Go toolchain
+from `go.mod`, Python 3, `qemu-system-x86_64`, and `bsdtar` with ISO-9660
+write support. On Ubuntu, the last two tools come from `qemu-system-x86`
+and `libarchive-tools`. The runner uses QEMU software emulation, so it works
+without hardware virtualization.
+
+Download the pinned AMD64 release once. You can also supply an existing copy
+of the same ISO, compressed or uncompressed. The runner checks the SHA-256 of
+the original ISO and configures serial boot on a disposable copy.
+[9front release archive](https://build.9front.org/release/)
 
 ```sh
-mkdir -p bin/plan9/amd64
-GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/commander.test ./commander
-GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/controller.test ./commander/controller
-GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/model.test ./commander/model
-GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/fileops.test ./fileops
-GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/export.test ./cmd/9ofm-export
-GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/registry.test ./internal/exportregistry
-GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/view.test ./commander/view
-GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/terminal.test .
+boot_iso="$HOME/.cache/9ofm/9front-11952.amd64.iso.gz"
+mkdir -p "$(dirname "$boot_iso")"
+curl -fL https://build.9front.org/release/9front-11952.amd64.iso.gz -o "$boot_iso"
+python3 scripts/test-9front.py "$boot_iso"
 ```
 
-Transfer the eight binaries and the `commander/view/testdata` directory to a
-disposable directory on 9front AMD64. Keep the case of the golden filenames
-in `testdata`. Run the binaries there from `rc` so the namespace tests
-exercise native mounts, export helpers, and filesystem semantics. The fileops
-tests start a disposable `/bin/ramfs` mount and unmount it after the move checks.
+The runner cross-compiles and discovers the nine native test binaries, boots
+the guest, mounts a read-only CD containing the tests and golden fixtures,
+and runs the binaries from a disposable `ramfs`. For a single task, pass the
+binary name without `.test` and an optional Go test filter. A filter that
+matches zero tests fails the run.
 
-```rc
-chmod +x commander.test controller.test model.test fileops.test export.test registry.test view.test terminal.test
-./commander.test -test.v -test.timeout 90s
-./controller.test -test.v -test.timeout 90s
-./model.test -test.v -test.timeout 90s
-./fileops.test -test.v -test.timeout 90s
-./export.test -test.v -test.timeout 90s
-./registry.test -test.v -test.timeout 90s
-./view.test -test.v -test.timeout 90s
-./terminal.test -test.v -test.timeout 90s
+```sh
+python3 scripts/test-9front.py "$boot_iso" \
+  --suite fileops --run '^TestMovePlan9BindAlias$'
 ```
+
+The runner prints the serial log path and a `BEGIN` marker when each suite
+starts, followed by `OK` or `FAILED` when it finishes. To watch the guest,
+run `tail -f` on the printed path in another terminal. Use `--log PATH` to
+choose the log location. Each suite has a 90-second Go test timeout. The
+runner also bounds boot and serial waits and exits nonzero on failures or
+missing results. Press Ctrl+C to stop the guest. Its temporary images and
+RAM fixtures are removed, and the serial log remains available.
+
+On an existing 9front AMD64 guest, you can instead copy the cross-compiled
+binaries and `commander/view/testdata` to a disposable directory. Preserve
+the case of the golden filenames. In `rc`, run each binary from that
+directory with `-test.timeout 90s` and, for a focused run, `-test.v -test.run`.
+Build the transferable binaries on the host with
+`GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/ ./...` after creating
+the output directory.
 
 Record host coverage and native test results separately in the
 [file operation safety log](agentic_knowledge/9ofm_file_operations_log.md).
 Use disposable fixtures for file mutation tests. The mock-terminal tests
 exercise key and mouse dispatch. A serial or graphical terminal smoke test
 exercises the terminal's own input and restoration behavior.
+
+### Native validation in GitHub Actions
+
+Once the workflow is on the default branch, anyone with write access can
+open **Actions → Native 9front tests → Run workflow**. It uses the same runner
+on standard Ubuntu, caches the 239 MiB compressed boot image by release, and
+keeps the serial transcript as a seven-day artifact.
+[Workflow](.github/workflows/9front.yml)
+
+Standard runner compute is free for public repositories.
+[GitHub Actions billing](https://docs.github.com/en/actions/concepts/billing-and-usage)
+
+### File operation tests
 
 `fileops` owns filesystem primitives, verification, cleanup, and the
 replacement journal. The controller captures the selected paths and

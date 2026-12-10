@@ -1,0 +1,53 @@
+name: Native 9front tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      IMAGE: 9front-11952.amd64.iso.gz
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Install emulator and ISO tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 libarchive-tools
+
+      - name: Cache the compressed boot image
+        id: boot-image
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/${{ env.IMAGE }}
+          key: 9front-official-11952-amd64-iso-gz
+
+      - name: Download the boot image
+        if: steps.boot-image.outputs.cache-hit != 'true'
+        run: |
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 180 \
+            --output "$RUNNER_TEMP/$IMAGE" "https://build.9front.org/release/$IMAGE"
+
+      - name: Run tests in 9front AMD64
+        run: |
+          python3 scripts/test-9front.py "$RUNNER_TEMP/$IMAGE" \
+            --log "$RUNNER_TEMP/9front-serial.log"
+
+      - name: Upload the serial transcript
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: 9front-serial
+          path: ${{ runner.temp }}/9front-serial.log
+          if-no-files-found: ignore
+          retention-days: 7
