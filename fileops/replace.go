@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 type ReplaceRequest struct {
@@ -58,6 +59,11 @@ func replaceWith(ctx context.Context, request ReplaceRequest, ops movePrimitives
 	if err != nil {
 		return Result{}, r.failure(PhaseValidate, err)
 	}
+	sameParent := os.SameFile(from.info, to.info)
+	if runtime.GOOS == "plan9" && sameParent && from.path != to.path {
+		return Result{}, r.failure(PhaseValidate, fmt.Errorf("cannot replace across distinct Plan 9 parent paths with the same identity %q and %q: %w",
+			from.path, to.path, errors.ErrUnsupported))
+	}
 	if err := errors.Join(CheckReplaceEntry(r.Source, r.ExpectedSource, from.info),
 		CheckReplaceEntry(r.Destination, request.ExpectedDestination, to.info)); err != nil {
 		return Result{}, r.failure(PhaseValidate, err)
@@ -68,7 +74,7 @@ func replaceWith(ctx context.Context, request ReplaceRequest, ops movePrimitives
 		incoming: &copyArtifact{path: r.Source, info: r.ExpectedSource, parent: from},
 		created:  copyArtifacts{transfer: ops.transfer},
 	}
-	if !os.SameFile(from.info, to.info) {
+	if !sameParent {
 		prepared, phase, err := prepareMove(ctx, r, to, &x.created, ops)
 		if err != nil {
 			return x.created.failed(r, phase, err)
@@ -159,20 +165,19 @@ func (x *replacement) publish(ctx context.Context) (Result, error) {
 		}
 		return x.recoveryFailure(PhasePublish, result, err)
 	}
+	info, err := inspectPublished(published)
+	if err != nil {
+		return x.recoveryFailure(PhaseVerify, result, fmt.Errorf("verify replacement after renaming to %q: %w", target, err))
+	}
 	result.Published = true
 	if err := x.journal.append("published", r.Destination); err != nil {
 		return x.recoveryFailure(PhasePublish, result, err)
 	}
 
-	var info os.FileInfo
-	var err error
 	if x.digest != nil {
-		info, err = verifyPublished(ctx, published, x.digest)
-	} else {
-		info, err = inspectPublished(published)
-		if err == nil && (info.Mode() != x.incoming.info.Mode() || info.Size() != x.incoming.info.Size()) {
-			err = fmt.Errorf("published entry %q changed during replacement", published.path)
-		}
+		info, err = verifyPublishedMetadata(ctx, published, info, x.digest)
+	} else if info.Mode() != x.incoming.info.Mode() || info.Size() != x.incoming.info.Size() {
+		err = fmt.Errorf("published entry %q changed during replacement", published.path)
 	}
 	if err != nil {
 		return x.recoveryFailure(PhaseVerify, result, err)

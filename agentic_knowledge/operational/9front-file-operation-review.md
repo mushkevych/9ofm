@@ -12,4 +12,4 @@ The review used a disposable 9front AMD64 guest in QEMU. The five reported defec
 
 All nine native suites passed after these fixes. The macOS race suite and Plan 9 AMD64 vet and build also passed. The shared runner introduced in `094996b` subsequently passed all nine native suites locally using the downloaded 9front AMD64 release image. [Current native procedure](../../README.md#native-9front-tests)
 
-The review left a separate validation question about Replace through two unions with a shared first layer. That variant remains unverified. The component guides describe it alongside the limits on atomicity and concurrent changes. [Open Replace validation](../components/file-operations/file-operation-safety.md#open-validation) · [Viewer and editor](../components/viewer-editor/viewer-and-editor.md)
+A follow-up reproduced Replace renaming the incoming file in the wrong union when the parents shared a first layer. The regression checks that Replace refuses before either file changes or a recovery journal is created. [Union regression](../../fileops/move_plan9_test.go) · [Replacement behavior](../components/file-operations/file-operation-safety.md#native-behavior)

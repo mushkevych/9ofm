@@ -254,27 +254,15 @@ func (op fileOperation) validateLocalSource() error {
 	return nil
 }
 
-func (c *FxxController) confirmFileOperation(formID string, modal *view.Dialog, op fileOperation, apply func() error, replace ...func() error) {
+func (c *FxxController) confirmFileOperation(formID string, modal *view.Dialog, op fileOperation, apply func() error) {
 	focus := op.restoreFocus()
 	modal.AddButtons([]string{"OK", "Cancel"})
 	if formID == "formReplace" || formID == "formRmdir" {
 		modal.SetFocus(modal.GetForm().GetFormItemCount() + 1)
 	}
-	if len(replace) > 0 {
-		modal.AddButtons([]string{"Replace…"})
-	}
 	modal.SetDoneFunc(func(_ int, label string) {
 		c.closeModal()
-		switch label {
-		case "Replace…":
-			if err := op.validateContext(); err != nil {
-				c.showError(err, focus)
-			} else if err := replace[0](); err != nil {
-				c.showError(err, focus)
-			}
-			return
-		case "OK":
-		default:
+		if label != "OK" {
 			return
 		}
 		err := op.validateContext()
@@ -379,32 +367,28 @@ func (c *FxxController) transferFile(op fileOperation, formID, action string, ap
 		if err != nil {
 			return err
 		}
+		if formID == "formMove" {
+			existing, err := os.Lstat(target)
+			if err == nil && !os.SameFile(op.info, existing) {
+				if !op.info.Mode().IsRegular() || !existing.Mode().IsRegular() {
+					return fmt.Errorf("cannot move to occupied path %q: %w", target, os.ErrExist)
+				}
+				c.confirmReplace(op, target, existing)
+				return nil
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("inspect move destination: %w", err)
+			}
+		}
 		request := op.request(target)
 		return c.runOperation(action, target, op, func(ctx context.Context) (fileops.Result, error) {
 			return apply(ctx, request)
 		})
 	}
-	if formID == "formMove" {
-		c.confirmFileOperation(formID, modal, op, run, func() error {
-			target, err := operationDestination(directory, destination.GetText())
-			if err != nil {
-				return err
-			}
-			return c.confirmReplace(op, target)
-		})
-	} else {
-		c.confirmFileOperation(formID, modal, op, run)
-	}
+	c.confirmFileOperation(formID, modal, op, run)
 }
 
-func (c *FxxController) confirmReplace(op fileOperation, target string) error {
-	info, err := os.Lstat(target)
-	if err != nil {
-		return fmt.Errorf("inspect existing replacement destination: %w", err)
-	}
-	if !op.info.Mode().IsRegular() || !info.Mode().IsRegular() || os.SameFile(op.info, info) {
-		return fmt.Errorf("replacement requires two distinct regular files")
-	}
+func (c *FxxController) confirmReplace(op fileOperation, target string, info os.FileInfo) {
 	modal := view.NewDialog(c.theme, c.theme.Error)
 	modal.SetTitle("Confirm Replace")
 	modal.SetText(tview.Escape(fmt.Sprintf(
@@ -419,7 +403,6 @@ func (c *FxxController) confirmReplace(op fileOperation, target string) error {
 			return fileops.Replace(ctx, request)
 		})
 	})
-	return nil
 }
 
 func (c *FxxController) F7() error {

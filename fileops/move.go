@@ -315,6 +315,10 @@ func verifyPublished(ctx context.Context, published *copyArtifact, digest []byte
 	if err != nil {
 		return nil, err
 	}
+	return verifyPublishedMetadata(ctx, published, info, digest)
+}
+
+func verifyPublishedMetadata(ctx context.Context, published *copyArtifact, info os.FileInfo, digest []byte) (os.FileInfo, error) {
 	if sameMoveMetadata(published.info, info) {
 		return info, nil
 	}

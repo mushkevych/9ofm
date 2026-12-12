@@ -166,7 +166,7 @@ func TestSearchMoveReplaceAndStaleConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	searchActionKey(app, tcell.KeyF6, "")
-	pressOperationButton(app, operationModal(t, app).GetButton(2))
+	pressOperationButton(app, operationModal(t, app).GetButton(0))
 	checkSearchActionPage(t, app, "formReplace")
 	pressOperationButton(app, operationModal(t, app).GetButton(0))
 	checkSearchActionPage(t, app, fileSearchResultsPage)

@@ -74,17 +74,21 @@ func TestMovePlan9BindAlias(t *testing.T) {
 	assertMoveData(t, r.Destination, []byte("bound"))
 }
 
-func TestMovePlan9UnionParentsWithSharedFirstLayer(t *testing.T) {
-	stat := func(path string) os.FileInfo {
-		info, err := os.Lstat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return info
+func statUnionFixture(t *testing.T, path string) os.FileInfo {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return info
+}
+
+func sharedPlan9UnionParents(t *testing.T) (left, right, leftLower, rightLower string) {
+	t.Helper()
 	root := t.TempDir()
-	upper, leftLower, rightLower := filepath.Join(root, "upper"), filepath.Join(root, "left-lower"), filepath.Join(root, "right-lower")
-	left, right := filepath.Join(root, "left"), filepath.Join(root, "right")
+	upper := filepath.Join(root, "upper")
+	leftLower, rightLower = filepath.Join(root, "left-lower"), filepath.Join(root, "right-lower")
+	left, right = filepath.Join(root, "left"), filepath.Join(root, "right")
 	for _, dir := range []string{upper, leftLower, rightLower, left, right} {
 		if err := os.Mkdir(dir, 0700); err != nil {
 			t.Fatal(err)
@@ -104,15 +108,20 @@ func TestMovePlan9UnionParentsWithSharedFirstLayer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !os.SameFile(stat(left), stat(right)) {
+	if !os.SameFile(statUnionFixture(t, left), statUnionFixture(t, right)) {
 		t.Fatal("union parents must report the same first layer")
 	}
+	return left, right, leftLower, rightLower
+}
+
+func TestMovePlan9UnionParentsWithSharedFirstLayer(t *testing.T) {
+	left, right, leftLower, _ := sharedPlan9UnionParents(t)
 	data := []byte("lower layer")
 	if err := os.WriteFile(filepath.Join(leftLower, "source"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	source, target := filepath.Join(left, "source"), filepath.Join(right, "target")
-	result, err := Move(context.Background(), Request{source, target, stat(source)})
+	result, err := Move(context.Background(), Request{source, target, statUnionFixture(t, source)})
 	if result.Changed || !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("move between unions = %+v, %v", result, err)
 	}
@@ -120,6 +129,38 @@ func TestMovePlan9UnionParentsWithSharedFirstLayer(t *testing.T) {
 	for _, name := range []string{target, filepath.Join(leftLower, "target")} {
 		if _, err := os.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("unexpected destination %q: %v", name, err)
+		}
+	}
+}
+
+func TestReplacePlan9UnionParentsWithSharedFirstLayer(t *testing.T) {
+	left, right, leftLower, rightLower := sharedPlan9UnionParents(t)
+	incoming, original := []byte("incoming"), []byte("original")
+	backingSource, backingTarget := filepath.Join(leftLower, "source"), filepath.Join(rightLower, "target")
+	for name, data := range map[string][]byte{backingSource: incoming, backingTarget: original} {
+		if err := os.WriteFile(name, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source, target := filepath.Join(left, "source"), filepath.Join(right, "target")
+	fromInfo, toInfo := statUnionFixture(t, source), statUnionFixture(t, target)
+	journal := filepath.Join(filepath.Dir(left), "recovery")
+	result, err := Replace(context.Background(), ReplaceRequest{Request{source, target, fromInfo}, toInfo, journal})
+	var opErr *OperationError
+	if !errors.Is(err, errors.ErrUnsupported) || !errors.As(err, &opErr) || opErr.Phase != PhaseValidate ||
+		result.Changed || result.Published || len(result.Retained) != 0 {
+		t.Fatalf("replace between unions = %+v, %v", result, err)
+	}
+	assertMoveData(t, source, incoming)
+	assertMoveData(t, target, original)
+	if !os.SameFile(fromInfo, statUnionFixture(t, backingSource)) ||
+		!os.SameFile(toInfo, statUnionFixture(t, backingTarget)) || !absent(journal) {
+		t.Fatal("refusal changed file identities or created a journal")
+	}
+	for _, dir := range []string{left, right} {
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("unexpected entries in %q: %v, %v", dir, entries, err)
 		}
 	}
 }

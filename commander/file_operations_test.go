@@ -128,7 +128,7 @@ func assertOperationFile(t *testing.T, path, want string) {
 	}
 }
 
-func TestFileOperationsRefuseDestinationCreatedDuringConfirmation(t *testing.T) {
+func TestFileOperationsHandleDestinationCreatedDuringConfirmation(t *testing.T) {
 	for _, key := range []tcell.Key{tcell.KeyF2, tcell.KeyF5, tcell.KeyF6} {
 		t.Run(tcell.NewEventKey(key, "", tcell.ModNone).Name(), func(t *testing.T) {
 			app, left, right := operationFixture(t)
@@ -148,12 +148,18 @@ func TestFileOperationsRefuseDestinationCreatedDuringConfirmation(t *testing.T) 
 				t.Fatal(err)
 			}
 			pressOperationButton(app, form.GetButton(0))
-			app.pages.Draw(screen)
-			if page, _ := app.pages.GetFrontPage(); page != "fileOperationError" {
+			wantPage := "fileOperationError"
+			if key == tcell.KeyF6 {
+				wantPage = "formReplace"
+			}
+			if page, _ := app.pages.GetFrontPage(); page != wantPage {
 				t.Fatalf("collision opened %q", page)
 			}
-			if got := operationDialogText(app, screen); !strings.Contains(got, "exist") {
-				t.Fatalf("collision dialog = %q", got)
+			if key != tcell.KeyF6 {
+				app.pages.Draw(screen)
+				if got := operationDialogText(app, screen); !strings.Contains(got, "exist") {
+					t.Fatalf("collision dialog = %q", got)
+				}
 			}
 			fileOperationKey(app, tcell.KeyEscape)
 			if app.tviewApp.GetFocus() != pane {
@@ -595,11 +601,14 @@ func TestReplaceRequiresSeparateConfirmation(t *testing.T) {
 		fileOperationKey(app, tcell.KeyF6)
 		form := operationModal(t, app)
 		form.GetFormItem(0).(*tview.InputField).SetText(target)
+		if form.GetButtonCount() != 2 {
+			t.Fatalf("Move prompt has %d buttons, want OK and Cancel", form.GetButtonCount())
+		}
 		if confirm {
-			pressOperationButton(app, form.GetButton(2))
+			pressOperationButton(app, form.GetButton(0))
 		} else {
 			app.pages.Draw(screen)
-			x, y, w, _ := form.GetButton(2).GetRect()
+			x, y, w, _ := form.GetButton(0).GetRect()
 			clickFileOperation(app, x+w/2, y)
 		}
 		if page, _ := app.pages.GetFrontPage(); page != "formReplace" {
@@ -619,6 +628,40 @@ func TestReplaceRequiresSeparateConfirmation(t *testing.T) {
 	assertOperationFile(t, target, "incoming")
 	if _, err := os.Lstat(source); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("source after Replace: %v", err)
+	}
+}
+
+func TestMoveRefusesOccupiedDirectory(t *testing.T) {
+	app, left, right := operationPanes(t, "")
+	source, target := filepath.Join(left, "tree"), filepath.Join(right, "tree")
+	for _, dir := range []string{source, target} {
+		if err := os.MkdirAll(filepath.Join(dir, "nested"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "nested", "marker"), []byte(dir), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := app.AlphaPanel.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	pane := app.AlphaPanel.GraphicElement().(*tview.Table)
+	for row := 1; row < pane.GetRowCount(); row++ {
+		pane.Select(row, 0)
+		if node := app.AlphaPanel.GetSelectedFileNode(); node != nil && node.AbsPath() == source {
+			break
+		}
+	}
+	if node := app.AlphaPanel.GetSelectedFileNode(); node == nil || node.AbsPath() != source {
+		t.Fatalf("expected to select %q, got %v", source, node)
+	}
+	fileOperationKey(app, tcell.KeyF6)
+	pressOperationButton(app, operationModal(t, app).GetButton(0))
+	if page, _ := app.pages.GetFrontPage(); page != "fileOperationError" {
+		t.Fatalf("occupied directory opened %q", page)
+	}
+	for _, dir := range []string{source, target} {
+		assertOperationFile(t, filepath.Join(dir, "nested", "marker"), dir)
 	}
 }
 

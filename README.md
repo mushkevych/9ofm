@@ -88,6 +88,19 @@ Cancellation waits for the current filesystem request to return.
 ## Moving files
 
 **F6 Move** defaults to the opposite pane and lets you edit the destination.
+Choose **OK** to continue.
+
+| Source | Destination | F6 behavior |
+| --- | --- | --- |
+| File or directory | Vacant name | Moves the entry. A directory moves as a whole tree, including nested entries. |
+| Regular file | Existing, distinct regular file | Opens **Confirm Replace**. |
+| File or directory | The same entry | Leaves the entry in place. |
+| Directory | Existing, distinct directory | Reports a collision. |
+| File or directory | Existing entry of the other type | Reports a collision. |
+
+F6 checks the destination when you choose **OK**. If a vacant name becomes
+occupied after that check, Move reports a collision. Batch moves from
+Search Results keep existing destination entries.
 A move within one directory uses native rename. When a move requires
 copying a file or directory tree, allow space for a full copy. Use this
 operation on trusted storage mounts.
@@ -100,9 +113,11 @@ partially removed source tree. Inspect the reported paths before retrying.
 ### Replacing an existing file
 
 To replace a regular file, enter its path in the F6 Move dialog and choose
-**Replace…**. Review both paths in the separate confirmation. Replace
-moves the old destination to a sibling backup, then publishes the incoming
-file in a separate step.
+**OK**. Review both paths in **Confirm Replace** before approving the overwrite.
+Replace moves the old destination to a sibling backup, then publishes the
+incoming file in a separate step. On 9front, Replace refuses distinct parent paths
+that report the same directory identity because they can expose different
+union layers.
 
 An interruption can leave a `.9ofm-backup-*` file and a JSON-lines record
 under `$home/.9ofm/recovery`. Set `9OFM_RECOVERY_DIR` to use another absolute
