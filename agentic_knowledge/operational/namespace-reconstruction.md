@@ -38,15 +38,19 @@ git diff 4341e26ac5d5cb86af2e1d88dd85365e7feb3a59 "$rev" -- sys/src/9/port/devpr
 git show "$rev:sys/src/9/port/devproc.c"
 ```
 
+## R3 · Operation-level replay · December 12, 2026
+
+On stock 9front amd64 build 11952 in QEMU, a test helper started from the caller's known baseline with its own mount namespace and note group. It parsed fixture records as data, reported each line before attempting it, and checked the return from each native bind, service open, mount, and directory change. It produced a view only after the entire input succeeded. The five accessible records restored the bind, union precedence and lower-layer marker, named mount, and working directory.
+
+Separate attempts failed explicitly for the renamed bind source, a denied service open, a missing mount target, a missing working directory, an unknown record, and the unnamed `'#|/data'` mount. A named service backed by a pipe with no responding server stalled in mount. The runner killed and reaped the helper at the three-second deadline, and the last attempted line identified the stalled operation. No failed attempt emitted a view. The caller's fixture view survived the replay attempts.
+
+Direct calls gave reliable operation outcomes for this fixture. The helper opens only direct named `/srv` entries for mounts and supplies no authentication descriptor. Access to unnamed channels, equivalence under source replacement or namespace changes, and operator-driven cancellation remain unverified. The positive result qualifies the accessible fixture for R4. F7 remains disabled. [Probe](../../commander/namespace_reconstruction_plan9_test.go) · [Production integration criteria](../components/namespaces/process-namespaces-and-exports.md#reconstruction-criteria)
+
+The Plan 9 test binaries cross-built with Go 1.27.4. The focused native test passed in 9.86 seconds using the runner above, and host `go test ./commander` passed.
+
 ## Remaining research
 
 Work one increment at a time. Record the stock target, fixture assumptions, checks run, and result in this log. Review the diff and make one focused commit per completed increment. If an increment is blocked, record the failing case and its effect on the integration decision.
-
-### R3 · Can the helper detect every failed operation?
-
-Start with the cooperating fixture held stable, a known starting namespace, ordinary binds, ordered unions, accessible named services, and a working directory. Parse the records as data. In a helper with a private namespace, try the stock native bind, mount, and directory-change operations in recorded order and capture each result. Bound the attempt and reap the helper on cancellation or timeout.
-
-Run the stale-bind and denied-service cases separately so an early failure in one cannot hide the other. Include a missing working directory, an unknown record, and the fixture's unnamed mount. Each failure must identify the operation or missing capability and discard the entire attempt before a pane can see local content. Stop the replay work if a failure can pass silently. Success on the accessible subset qualifies it for differential testing only.
 
 ### R4 · Does successful replay reach the same files?
 

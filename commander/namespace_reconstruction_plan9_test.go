@@ -2,6 +2,7 @@ package commander
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,9 @@ import (
 )
 
 const reconstructionProbeFlag = "--9ofm-reconstruction-probe"
+const strictReplayFlag = "--9ofm-strict-replay"
+
+var errFailedReplayView = errors.New("failed replay emitted a filesystem view")
 
 type reconstructionView struct {
 	Cwd, Bind, Union, Lower, Named, Private string
@@ -48,6 +52,9 @@ func readReconstructionView(root string) reconstructionView {
 }
 
 func runReconstructionProbe(args []string) (bool, error) {
+	if len(args) == 3 && args[0] == strictReplayFlag {
+		return true, runStrictReplay(args[1], args[2])
+	}
 	if len(args) < 2 || args[0] != reconstructionProbeFlag {
 		return false, nil
 	}
@@ -112,16 +119,7 @@ func TestNamespaceReconstruction(t *testing.T) {
 	private := startReconstructionExporter(t, filepath.Join(root, "unposted"))
 
 	service := "/srv/" + filepath.Base(filepath.Dir(root))
-	post, err := os.OpenFile(service, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.Remove(service)
-	_, err = fmt.Fprint(post, client.Fd())
-	closeErr := post.Close()
-	if err != nil || closeErr != nil {
-		t.Fatalf("post export: write %v, close %v", err, closeErr)
-	}
+	postReconstructionService(t, service, client)
 
 	binary, err := os.Executable()
 	if err != nil {
@@ -229,6 +227,48 @@ func TestNamespaceReconstruction(t *testing.T) {
 		t.Fatalf("replay did not reproduce accessible paths: %+v\n%s", reconstructed, diagnostics)
 	}
 	t.Logf("named channel opened and replayed marker = %q", reconstructed.Named)
+	strictView, outcomes, err := strictReplay(binary, root, strings.Join(operations, "\n"))
+	reconstructed.Private = ""
+	if err != nil || strictView != reconstructed || strings.Count(outcomes, "applied line ") != len(operations) {
+		t.Fatalf("strict replay: view %+v, want %+v, error %v\n%s", strictView, reconstructed, err, outcomes)
+	}
+	t.Logf("strict replay restored the accessible fixture:\n%s", outcomes)
+	t.Run("strict failures", func(t *testing.T) {
+		bindLine := operations[0]
+		mountLine := "mount " + service + " " + filepath.Join(root, "named")
+		for _, tc := range []struct{ name, line, diagnostic string }{
+			{"unknown operation", "unknown", "unrecognized record"},
+			{"missing working directory", "cd " + filepath.Join(root, "missing"), "file does not exist"},
+			{"missing mount target", "mount " + service + " " + filepath.Join(root, "missing"), "mount service"},
+			{"unnamed mount", privateMount.Raw, "unsupported mount channel"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				checkStrictFailure(t, binary, root, bindLine+"\n"+tc.line, 2, tc.diagnostic)
+			})
+		}
+		t.Run("denied service", func(t *testing.T) {
+			if err := os.Chmod(service, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chmod(service, 0600); err != nil {
+					t.Error(err)
+				}
+			})
+			checkStrictFailure(t, binary, root, bindLine+"\n"+mountLine, 2, "permission denied")
+		})
+		t.Run("stalled mount", func(t *testing.T) {
+			client, server, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			defer server.Close()
+			stalled := service + "-stalled"
+			postReconstructionService(t, stalled, client)
+			checkStrictFailure(t, binary, root, bindLine+"\nmount "+stalled+" "+filepath.Join(root, "named"), 2, "context deadline exceeded")
+		})
+	})
 	privateReplay := filepath.Join(root, "private-replay")
 	if err := os.WriteFile(privateReplay, []byte(privateMount.Raw+"\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -244,6 +284,9 @@ func TestNamespaceReconstruction(t *testing.T) {
 	if err := os.Rename(filepath.Join(root, "source"), filepath.Join(root, "renamed")); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("strict stale bind", func(t *testing.T) {
+		checkStrictFailure(t, binary, root, strings.Join(operations, "\n"), 1, "file does not exist")
+	})
 	if err := os.Chmod(service, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -280,6 +323,103 @@ func TestNamespaceReconstruction(t *testing.T) {
 	if view := readReconstructionView(root); view.Bind != "local" || view.Union != "back" || view.Named != "" || view.Private != "" {
 		t.Fatalf("probe changed the caller's namespace: %+v", view)
 	}
+}
+
+func postReconstructionService(t *testing.T, service string, client *os.File) {
+	t.Helper()
+	post, err := os.OpenFile(service, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(service); err != nil {
+			t.Error(err)
+		}
+	})
+	_, err = fmt.Fprint(post, client.Fd())
+	closeErr := post.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("post export: write %v, close %v", err, closeErr)
+	}
+}
+
+func runStrictReplay(root, raw string) error {
+	records := parseNamespaceDescription(raw).Records
+	if len(records) == 0 {
+		return errors.New("empty replay")
+	}
+	for _, record := range records {
+		fmt.Fprintf(os.Stderr, "applying line %d: %s\n", record.Line, record.Raw)
+		if err := applyFixtureNamespaceRecord(record); err != nil {
+			return fmt.Errorf("line %d (%s): %w", record.Line, record.Kind, err)
+		}
+		fmt.Fprintf(os.Stderr, "applied line %d\n", record.Line)
+	}
+	return json.NewEncoder(os.Stdout).Encode(readReconstructionView(root))
+}
+
+func applyFixtureNamespaceRecord(record namespaceRecord) error {
+	if record.Diagnostic != "" {
+		return errors.New(record.Diagnostic)
+	}
+	if !filepath.IsAbs(record.Target) {
+		return errors.New("absolute target required")
+	}
+	flags := syscall.MREPL
+	for _, flag := range record.Flags {
+		switch flag {
+		case 'a':
+			flags |= syscall.MAFTER
+		case 'b':
+			flags |= syscall.MBEFORE
+		case 'c':
+			flags |= syscall.MCREATE
+		case 'C':
+			flags |= syscall.MCACHE
+		}
+	}
+	switch record.Kind {
+	case "bind":
+		if !filepath.IsAbs(record.Source) {
+			return errors.New("absolute bind source required")
+		}
+		return syscall.Bind(record.Source, record.Target, flags)
+	case "mount":
+		if filepath.Dir(record.Source) != "/srv" || filepath.Clean(record.Source) != record.Source {
+			return fmt.Errorf("unsupported mount channel %q", record.Source)
+		}
+		fd, err := syscall.Open(record.Source, syscall.O_RDWR)
+		if err != nil {
+			return fmt.Errorf("open service %q: %w", record.Source, err)
+		}
+		if err := syscall.Mount(fd, -1, record.Target, flags, record.Spec); err != nil {
+			_ = syscall.Close(fd)
+			return fmt.Errorf("mount service %q: %w", record.Source, err)
+		}
+		return nil
+	case "cd":
+		return os.Chdir(record.Target)
+	default:
+		return errors.New("unsupported operation")
+	}
+}
+
+func strictReplay(binary, root, raw string) (reconstructionView, string, error) {
+	return runReplayCommand(exec.Command(binary, strictReplayFlag, root, raw))
+}
+
+func checkStrictFailure(t *testing.T, binary, root, raw string, line int, diagnostic string) {
+	t.Helper()
+	view, outcomes, err := strictReplay(binary, root, raw)
+	if err == nil || errors.Is(err, errFailedReplayView) || view != (reconstructionView{}) ||
+		strings.Count(outcomes, "applied line ") != line-1 ||
+		strings.Count(outcomes, "applying line ") != line ||
+		!strings.Contains(outcomes, fmt.Sprintf("applying line %d:", line)) ||
+		strings.Contains(outcomes, fmt.Sprintf("applied line %d\n", line)) ||
+		!strings.Contains(outcomes+err.Error(), diagnostic) {
+		t.Fatalf("expected line %d to fail with %q, got %+v, %v\n%s", line, diagnostic, view, err, outcomes)
+	}
+	t.Logf("%v\n%s", err, outcomes)
 }
 
 func openProbeChannel(path string, mode int) error {
@@ -326,8 +466,12 @@ func startReconstructionExporter(t *testing.T, directory string) *os.File {
 }
 
 func replayNamespace(binary, root string, options ...string) (reconstructionView, string, error) {
-	var stdout, stderr bytes.Buffer
 	cmd := exec.Command("/bin/auth/newns", append(options, binary, reconstructionProbeFlag, root)...)
+	return runReplayCommand(cmd)
+}
+
+func runReplayCommand(cmd *exec.Cmd) (reconstructionView, string, error) {
+	var stdout, stderr bytes.Buffer
 	cmd.SysProcAttr = &syscall.SysProcAttr{Rfork: syscall.RFNAMEG | syscall.RFNOTEG}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Start(); err != nil {
@@ -335,18 +479,25 @@ func replayNamespace(binary, root string, options ...string) (reconstructionView
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	timer := time.NewTimer(3 * time.Second)
-	defer timer.Stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	select {
 	case err := <-done:
 		if err != nil {
+			if stdout.Len() != 0 {
+				return reconstructionView{}, stderr.String(), errFailedReplayView
+			}
 			return reconstructionView{}, stderr.String(), err
 		}
 		var view reconstructionView
 		err = json.Unmarshal(stdout.Bytes(), &view)
 		return view, stderr.String(), err
-	case <-timer.C:
+	case <-ctx.Done():
 		killNamespaceGroup(cmd.Process)
-		return reconstructionView{}, "", fmt.Errorf("newns did not finish within %s", 3*time.Second)
+		<-done
+		if stdout.Len() != 0 {
+			return reconstructionView{}, stderr.String(), errFailedReplayView
+		}
+		return reconstructionView{}, stderr.String(), ctx.Err()
 	}
 }
