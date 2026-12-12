@@ -10,6 +10,21 @@ The main README is the canonical entry point for running tests. Its headless run
 | Layout, routing, or input | Mock terminal tests for geometry, actions, and golden output. Native graphical checks for vt rendering, actual resize, focus, and terminal-specific input. |
 | Search throughput or memory | Native benchmark with a fixed fixture, emulator and workload. [Reproduction](search-performance.md) |
 
+## Run tests in an existing 9front guest
+
+Cross-compile the native tests on the development host.
+
+```sh
+mkdir -p bin/plan9/amd64
+GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/ ./...
+```
+
+Copy the test binaries and `commander/view/testdata` into the same disposable
+guest directory, preserving the case of the golden filenames. Run each binary
+from that directory with `-test.timeout 90s`. Add `-test.v -test.run` for a
+focused run. The headless runner handles the transfer and preserves a serial
+transcript when a bootable guest is unavailable.
+
 ## Graphical terminal smoke test
 
 1. Start `vt -xbr` in rio or Drawterm. Confirm `echo $COLS $LINES` reports the intended geometry. Use 120 × 48 as the reference, then try 80 × 36 and below the minimum. Leave `TCELL_COLS` and `TCELL_LINES` unset for live resizing.
