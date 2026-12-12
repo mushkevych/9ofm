@@ -293,7 +293,6 @@ func TestCompareWithNoChanges(t *testing.T) {
 		dummyInfo := FileInfo{
 			Fqfp: value,
 			Mode: 0, // regular file
-			hash: 123,
 		}
 		_, _, err := treeA.AddPath(value, dummyInfo)
 		if err != nil {
@@ -339,7 +338,6 @@ func TestCompareWithAddons(t *testing.T) {
 		_, _, err := treeA.AddPath(fqfp, FileInfo{
 			Fqfp: fqfp,
 			Mode: 0, // regular file
-			hash: 123,
 		})
 		if err != nil {
 			t.Errorf("could not setup test: %v", err)
@@ -350,7 +348,6 @@ func TestCompareWithAddons(t *testing.T) {
 		_, _, err := treeB.AddPath(fqfp, FileInfo{
 			Fqfp: fqfp,
 			Mode: 0, // regular file
-			hash: 123,
 		})
 		if err != nil {
 			t.Errorf("could not setup test: %v", err)
@@ -418,12 +415,12 @@ func TestCompareWithChanges(t *testing.T) {
 	treeB := NewFileTreeModel()
 	fixturePaths := []string{"/etc", "/usr", "/etc/hosts", "/etc/sudoers", "/usr/bin"}
 
-	// use-case different hash
+	// Different group ownership.
 	for _, fqfp := range fixturePaths {
 		_, _, err := treeA.AddPath(fqfp, FileInfo{
 			Fqfp: fqfp,
 			Mode: 0, // regular file
-			hash: 123,
+			Gid:  "0",
 		})
 		if err != nil {
 			t.Errorf("could not setup test: %v", err)
@@ -432,7 +429,7 @@ func TestCompareWithChanges(t *testing.T) {
 		_, _, err = treeB.AddPath(fqfp, FileInfo{
 			Fqfp: fqfp,
 			Mode: 0, // regular file
-			hash: 456,
+			Gid:  "12",
 		})
 		if err != nil {
 			t.Errorf("could not setup test: %v", err)
@@ -444,7 +441,6 @@ func TestCompareWithChanges(t *testing.T) {
 	_, _, err := treeA.AddPath(chmodPath, FileInfo{
 		Fqfp: chmodPath,
 		Mode: 0777,
-		hash: 123,
 	})
 	if err != nil {
 		t.Errorf("could not setup test: %v", err)
@@ -453,7 +449,6 @@ func TestCompareWithChanges(t *testing.T) {
 	_, _, err = treeB.AddPath(chmodPath, FileInfo{
 		Fqfp: chmodPath,
 		Mode: 0,
-		hash: 123,
 	})
 	if err != nil {
 		t.Errorf("could not setup test: %v", err)
@@ -462,20 +457,18 @@ func TestCompareWithChanges(t *testing.T) {
 
 	// use-case different owner
 	chownPath := "/etc/gshadow"
-	_, _, err = treeA.AddPath(chmodPath, FileInfo{
+	_, _, err = treeA.AddPath(chownPath, FileInfo{
 		Fqfp: chownPath,
 		Mode: 0, // regular file,
-		Gid:  "0",
 		Uid:  "0",
 	})
 	if err != nil {
 		t.Errorf("could not setup test: %v", err)
 	}
 
-	_, _, err = treeB.AddPath(chmodPath, FileInfo{
+	_, _, err = treeB.AddPath(chownPath, FileInfo{
 		Fqfp: chownPath,
 		Mode: 0, // regular file
-		Gid:  "12",
 		Uid:  "12",
 	})
 	if err != nil {
@@ -528,7 +521,6 @@ func TestCompareWithRemoves(t *testing.T) {
 		_, _, err := treeA.AddPath(fqfp, FileInfo{
 			Fqfp: fqfp,
 			Mode: 0, // regular file
-			hash: 123,
 		})
 		if err != nil {
 			t.Errorf("could not setup test: %v", err)
@@ -539,7 +531,6 @@ func TestCompareWithRemoves(t *testing.T) {
 		_, _, err := treeB.AddPath(fqfp, FileInfo{
 			Fqfp: fqfp,
 			Mode: 0, // regular file
-			hash: 123,
 		})
 		if err != nil {
 			t.Errorf("could not setup test: %v", err)

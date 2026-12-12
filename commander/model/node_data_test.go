@@ -8,7 +8,6 @@ func BlankFileChangeInfo(fqfp string) (f *FileInfo) {
 	result := FileInfo{
 		Fqfp: fqfp,
 		Mode: 0, // regular file
-		hash: 123,
 	}
 	return &result
 }

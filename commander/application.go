@@ -254,7 +254,7 @@ func (app *Application) registerGlobalKeymaps() error {
 			}
 			return event
 		}
-		if name == editorPreviewPage || name == fileViewerPage || name == fileEditorPage || name == viewerDialogPage {
+		if name == fileViewerPage || name == fileEditorPage || name == viewerDialogPage {
 			if event.Key() == tcell.KeyCtrlC {
 				if name == fileEditorPage {
 					if focus := app.tviewApp.GetFocus(); focus != nil {
@@ -295,9 +295,6 @@ func (app *Application) registerGlobalKeymaps() error {
 			return event
 		}
 		switch event.Key() {
-		case tcell.KeyCtrlE:
-			app.openEditorPreview()
-			return nil
 		case tcell.KeyTab:
 			if err := app.ToggleActiveFilePanel(); err != nil {
 				log.WithError(err).Error("switch file panes")

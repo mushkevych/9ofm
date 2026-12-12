@@ -24,7 +24,7 @@ func TestEditorPageViewportAndFooter(t *testing.T) {
 	t.Cleanup(screen.Fini)
 
 	const text = "\tfirst line\nsecond line\nthird line\nfourth line\nfifth line\n"
-	page := NewEditorPage(text, func() {})
+	page := NewFileViewer("/sample", text, nil, func() {})
 	focus := func(p tview.Primitive) { p.Focus(nil) }
 	page.Focus(focus)
 	page.SetRect(2, 2, 20, 5)
@@ -39,10 +39,10 @@ func TestEditorPageViewportAndFooter(t *testing.T) {
 		}
 		return strings.TrimSpace(text.String())
 	}
-	if got := row(2, 2, 20); got != "Editor preview" {
+	if got := row(2, 2, 20); got != "VIEW [RO] — /sample" {
 		t.Fatalf("header = %q", got)
 	}
-	if got := row(2, 3, 20); got != "first line" {
+	if got := row(2, 3, 20); got != "1     first line" {
 		t.Fatalf("initial viewport = %q", got)
 	}
 
@@ -50,14 +50,14 @@ func TestEditorPageViewportAndFooter(t *testing.T) {
 	handler(tcell.NewEventKey(tcell.KeyBacktab, "", tcell.ModNone), focus)
 	handler(tcell.NewEventKey(tcell.KeyRune, "x", tcell.ModNone), focus)
 	if got := page.viewport.view.Buf.String(); got != text {
-		t.Fatalf("preview changed to %q", got)
+		t.Fatalf("viewer buffer changed to %q", got)
 	}
 	wheel := tcell.NewEventMouse(3, 3, tcell.WheelDown, tcell.ModNone)
 	if consumed, _ := page.MouseHandler()(tview.MouseScrollDown, wheel, focus); !consumed {
 		t.Fatal("viewport did not handle the wheel")
 	}
 	page.Draw(screen)
-	if got := row(2, 3, 20); got != "fourth line" {
+	if got := row(2, 3, 20); got != "4 fourth line" {
 		t.Fatalf("scrolled viewport = %q", got)
 	}
 	if got := row(2, 6, 20); got != "F10 Exit" {

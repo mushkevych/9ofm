@@ -3,7 +3,6 @@ package controller
 import (
 	"fmt"
 	"path"
-	"regexp"
 	"strings"
 
 	"github.com/clipperhouse/displaywidth"
@@ -29,8 +28,7 @@ type FilePanelController struct {
 	filesystemRevision uint64
 	ftv                *view.FileTreeView
 
-	filterRegex *regexp.Regexp
-	listeners   []ViewOptionChangeListener
+	listeners []ViewOptionChangeListener
 }
 
 func NewFilePanelController(name string, themes ...view.Theme) *FilePanelController {
@@ -110,10 +108,6 @@ func NewFilePanelController(name string, themes ...view.Theme) *FilePanelControl
 	controller.table = table
 	controller.SetActive(false)
 	return controller
-}
-
-func (c *FilePanelController) SetFilterRegex(filterRegex *regexp.Regexp) {
-	c.filterRegex = filterRegex
 }
 
 func (c *FilePanelController) Name() string {
