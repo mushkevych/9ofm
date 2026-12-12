@@ -75,10 +75,16 @@ The existing production attachment tests verified that a superseded live attachm
 
 The Plan 9 test binaries cross-built with Go 1.27.4. The focused native reconstruction test passed in 10.28 seconds. Native attachment, stalled-service, and content-policy tests passed in the same run, and host `go test ./commander` passed.
 
-## Remaining research
+## R6 · Production decision · December 12, 2026
 
-Work one increment at a time. Record the stock target, fixture assumptions, checks run, and result in this log. Review the diff and make one focused commit per completed increment. If an increment is blocked, record the failing case and its effect on the integration decision.
+**Defer production namespace reconstruction and keep F7 disabled.** Continue to support topology inspection and explicit attachment to a cooperating read-only 9P export. Keep strict replay in the native research probe. A refused reconstruction leaves both panes on their active context, with any live export chosen explicitly by the operator. [Production criteria](../components/namespaces/process-namespaces-and-exports.md#reconstruction-criteria)
 
-### R6 · Production decision
+| Stock target and namespace class | Decision | Evidence |
+| --- | --- | --- |
+| 9front amd64 11952, namespace requiring an unnamed fixture channel | Unsupported | R1 could not recover the channel. R3–R5 refused replay of the complete fixture. |
+| 9front amd64 11952, stable cooperating fixture with accessible named services and a known baseline | Research only | R3–R5 demonstrated operation-level reporting, a matching sampled live view, read-only serving of a scoped subtree, and helper cleanup. The fixture supplied the baseline and stability needed for those checks. |
+| 9front amd64 11952, arbitrary process namespace, including named services only | Defer | R4 replayed a replacement source successfully despite identical namespace text, listings and working directory. R5's established export continued serving the earlier bind view after target changes and exit. |
+| 9front 12189 at the revision reviewed in R2 | Defer | Source review found no per-process registry or usable channel reference for the unnamed fixture mount. Native replay on that revision remains unverified. |
+| Other stock Plan 9 and 9front builds | Unevaluated | Each target build needs its own capability and native fixture evidence. |
 
-Record a decision for each stock target and namespace class. Propose a separate production increment only after the integration criteria are met, including successful named and unnamed mount comparisons, zero silent failures, and a defensible consistency check. Any proposed session must load both panes before switching, carry the label **Reconstructed (experimental)**, and preserve the active context on failure. A failed gate closes the increment with F7 disabled. Inspection and explicit live attachment remain available. [Production integration criteria](../components/namespaces/process-namespaces-and-exports.md#reconstruction-criteria)
+Reopen the decision when a stock target offers a way to obtain and validate every required mount channel, including unnamed channels, and establish the source identities and a coherent view for a defined namespace class. Rerun the native probe against that build and require a matching live view and explicit rejection of incomplete, ambiguous, or failed replay. The lifecycle review must establish how target exit, PID reuse, permission changes, and namespace mutation affect an active session, and which synthetic files are safe to read. Any production proposal must keep read-only isolation, bounded cleanup, and atomic two-pane switching, and label the view **Reconstructed (experimental)**. [Native probe](../../commander/namespace_reconstruction_plan9_test.go)

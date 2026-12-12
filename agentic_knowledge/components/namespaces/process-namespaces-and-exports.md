@@ -47,7 +47,7 @@ The header shows Local or the 9P context, the operator-associated PID and its un
 
 ## Reconstruction criteria
 
-F7 remains disabled. Reconstruction must use interfaces shipped with the target's stock Plan 9 or 9front kernel. Custom kernel patches are outside the scope of 9ofm development, testing, and deployment. On 9front build 11952, native replay timed out on an unnamed mount and reported success after a failed bind exposed a local file. Verify the required capabilities on each target build. [Research plan and native evidence](../../operational/namespace-reconstruction.md)
+Production reconstruction is deferred and F7 remains disabled. On stock 9front build 11952, strict replay matched a stable fixture with accessible named services, but could not recover the unnamed mount and could silently bind a replacement source at the recorded path. Read-only serving and helper cleanup were demonstrated for the controlled fixture. Production requires stock Plan 9 or 9front interfaces that can establish channel access, source identity and namespace consistency on the target build. [R6 decision and native evidence](../../operational/namespace-reconstruction.md#r6--production-decision--december-12-2026)
 
 Require evidence for the target build and supported namespace class before enabling reconstruction:
 
