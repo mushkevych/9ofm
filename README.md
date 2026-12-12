@@ -237,7 +237,23 @@ locally.
 
 On 9front, press `Ctrl+N` to open the Context Viewer. Press `F3` or
 `Enter` to inspect a process, `Tab` to switch focus, and `Esc` to return.
-Build the companion with `go build -o 9ofm-export ./cmd/9ofm-export` and
+
+### Browse a read-only namespace export
+
+Run this command from the namespace whose tree you want to share.
+
+```rc
+srvfs -R 9ofm-example /path/to/tree
+```
+
+In the Context Viewer, select and inspect a process, then press `F4` to
+open the attachment prompt. Type `/srv/9ofm-example` in the endpoint field
+and press `F4` again or choose **Confirm**. The service must be visible in
+9ofm's `/srv`. On the first attachment, both panes start at the root of the
+exported tree.
+
+To list the export in the attachment prompt, build the companion publisher
+with `go build -o 9ofm-export ./cmd/9ofm-export` and
 run `./9ofm-export name /path/to/tree` from the namespace you want to share.
 Use `F4` to open the attachment prompt and confirm the printed endpoint.
 See [publishing and browsing an export](agentic_knowledge/project/publish-namespace-export.md)
