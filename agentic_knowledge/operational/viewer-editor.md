@@ -10,10 +10,9 @@ with `vt -xbr`.
 ## December 6 automated results
 
 - macOS ARM64 build, race-enabled tests, and Plan 9 AMD64 cross-build passed.
-- The commander, model, and view test binaries ran on 9front AMD64. The
-  view suite uses the golden files under `commander/view/testdata` in its
-  working directory. The native terminal tests cover cursor-shape
-  filtering and live versus fixed dimensions.
+- The commander, model, and view test binaries ran on 9front AMD64.
+  Native terminal tests covered cursor-shape filtering and live versus
+  fixed dimensions.
 - The native model tests at this revision covered Plan 9 save refusal and read-only 9P
   exports. The macOS tests exercise successful replacement, external
   conflicts, and write failure cleanup.

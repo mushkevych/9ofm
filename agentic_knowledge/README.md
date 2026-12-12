@@ -27,6 +27,7 @@ Use the [main README](../README.md) for user-facing behavior, build commands, an
 - [Architecture](project/architecture.md)
 - [Engineering guardrails](project/engineering-guardrails.md)
 - [Verification and evidence](project/validation.md)
+- [Deferred release fixes](project/deferred-release-fixes.md)
 - [Drawterm setup on macOS and UTM](project/drawterm.md)
 - [Publish and browse a namespace export](project/publish-namespace-export.md)
 - [Reproduce native search performance measurements](project/search-performance.md)

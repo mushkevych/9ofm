@@ -7,7 +7,7 @@ The main README is the canonical entry point for running tests. Its headless run
 | Shared Go logic | Host tests and applicable race or static checks. |
 | Plan 9-specific build paths | Plan 9 AMD64 vet and cross-build. A cross-build checks target compatibility. |
 | Namespace, 9P, or mutation semantics | A relevant native regression with a disposable tree, mount or export. Assert path, identity, and content as appropriate after each failure. |
-| Layout, routing, or input | Mock terminal tests for geometry, actions, and golden output. Native graphical checks for vt rendering, actual resize, focus, and terminal-specific input. |
+| Layout, routing, or input | Mock terminal tests for geometry, action routing, and rendered cells. Native graphical checks for vt rendering, actual resize, focus, and terminal-specific input. |
 | Search throughput or memory | Native benchmark with a fixed fixture, emulator and workload. [Reproduction](search-performance.md) |
 
 ## Run tests in an existing 9front guest
@@ -19,11 +19,10 @@ mkdir -p bin/plan9/amd64
 GOOS=plan9 GOARCH=amd64 go test -c -o bin/plan9/amd64/ ./...
 ```
 
-Copy the test binaries and `commander/view/testdata` into the same disposable
-guest directory, preserving the case of the golden filenames. Run each binary
-from that directory with `-test.timeout 90s`. Add `-test.v -test.run` for a
-focused run. The headless runner handles the transfer and preserves a serial
-transcript when a bootable guest is unavailable.
+Copy the test binaries into a disposable guest directory and run each one
+with `-test.timeout 90s`. Add `-test.v -test.run 'PATTERN'` to select tests.
+The headless runner boots its own guest, transfers the binaries, and
+preserves a serial transcript.
 
 ## Graphical terminal smoke test
 

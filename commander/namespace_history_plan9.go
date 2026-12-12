@@ -6,7 +6,6 @@ import (
 	"io/fs"
 
 	"github.com/mushkevych/9ofm/commander/model"
-	"github.com/mushkevych/9ofm/commander/view"
 	"github.com/mushkevych/9ofm/internal/exportregistry"
 )
 
@@ -24,20 +23,20 @@ func (entry namespaceHistoryEntry) pathsFor(service exportregistry.Service) [2]s
 	return entry.paths
 }
 
-func loadExportPaneViews(filesystem model.FilesystemSession, paths [2]string) ([2]*view.FileTreeView, [2]bool, error) {
-	var views [2]*view.FileTreeView
+func loadExportPaneTrees(filesystem model.FilesystemSession, paths [2]string) ([2]*model.FileTreeModel, [2]bool, error) {
+	var trees [2]*model.FileTreeModel
 	var fallback [2]bool
 	for i, path := range paths {
-		pane, err := loadPaneView(filesystem, path)
+		pane, err := filesystem.ReadFileTree(path)
 		if err != nil && path != "/" && (errors.Is(err, errExportPathUnavailable) ||
 			errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) || errors.Is(err, model.ErrNotDirectory)) {
 			fallback[i] = true
-			pane, err = loadPaneView(filesystem, "/")
+			pane, err = filesystem.ReadFileTree("/")
 		}
 		if err != nil {
-			return views, fallback, fmt.Errorf("panel %c: %w", 'A'+i, err)
+			return trees, fallback, fmt.Errorf("panel %c: %w", 'A'+i, err)
 		}
-		views[i] = pane
+		trees[i] = pane
 	}
-	return views, fallback, nil
+	return trees, fallback, nil
 }

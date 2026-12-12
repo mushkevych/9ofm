@@ -20,10 +20,8 @@ by a resize cannot activate the new layout.
 
 The test binaries ran on 9front AMD64 in an isolated QEMU guest. The
 commander, controller, model, fileops, export, registry, view, and terminal
-suites passed. The filesystem and namespace tests use disposable fixtures.
-The mock UI tests in these binaries still use simulated terminals. Preserve
-the case of the golden filenames when transferring `commander/view/testdata`.
-A tar archive preserves the names when transferring through an ISO.
+suites passed. The filesystem and namespace tests used disposable fixtures.
+The mock UI tests ran against simulated terminals.
 
 A separate 120 × 48 serial smoke test used `TERM=xterm` through the Plan 9
 terminal adapter. The stream used the standard eight indexed ANSI colors.

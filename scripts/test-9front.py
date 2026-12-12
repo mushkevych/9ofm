@@ -49,11 +49,9 @@ def build_payload(work, suite):
         binaries = [binary for binary in binaries if binary.stem == suite]
     if not binaries:
         raise ValueError(f"no Plan 9 test binaries found for {suite or './...'}")
-    # The tar preserves case-sensitive golden filenames across ISO transfer.
     with tarfile.open(work / "tests.tar", "w", format=tarfile.USTAR_FORMAT) as archive:
         for binary in binaries:
             archive.add(binary, arcname=binary.name)
-        archive.add("commander/view/testdata", arcname="testdata")
     subprocess.run(["bsdtar", "-cf", "tests.iso", "--format", "iso9660", "tests.tar"],
                    cwd=work, check=True)
     return binaries

@@ -6,7 +6,6 @@ import (
 
 	"github.com/gdamore/tcell/v3"
 	"github.com/mushkevych/9ofm/commander/model"
-	"github.com/mushkevych/9ofm/commander/view"
 )
 
 func TestFilePanelEnterNavigation(t *testing.T) {
@@ -17,12 +16,8 @@ func TestFilePanelEnterNavigation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fileView, err := view.NewFileTreeView(tree)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pane := NewFilePanelController("test")
-	pane.InstallFilesystem(filesystem, fileView)
+	pane.InstallFilesystem(filesystem, tree)
 	enter := func() {
 		pane.table.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, "", tcell.ModNone), nil)
 	}

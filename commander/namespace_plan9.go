@@ -736,7 +736,7 @@ func (p *namespacePicker) openExport(ctx context.Context, process processIdentit
 		return
 	}
 	filesystem := model.NewPlan9DirectorySession(export)
-	views, fallback, err := loadExportPaneViews(filesystem, history.pathsFor(expected))
+	trees, fallback, err := loadExportPaneTrees(filesystem, history.pathsFor(expected))
 	if err == nil {
 		err = validateNamespaceAttachment(process, service, expected, registration)
 	}
@@ -782,7 +782,7 @@ func (p *namespacePicker) openExport(ctx context.Context, process processIdentit
 				}
 			})
 		}
-		searchDone := e.app.installFilesystem(filesystem, views)
+		searchDone := e.app.installFilesystem(filesystem, trees)
 		e.closePicker()
 		e.retire(old, searchDone)
 	})
@@ -806,7 +806,7 @@ func (p *namespacePicker) returnLocal() {
 	p.setStatus("Returning to the local namespace…", p.explorer.app.theme.StatusLine)
 	go func() {
 		local := model.NewLocalFilesystemSession()
-		views, err := loadPaneViews(local, paths[0], paths[1])
+		trees, err := loadPaneTrees(local, paths[0], paths[1])
 		if err != nil {
 			p.showError(ctx, err)
 			return
@@ -815,7 +815,7 @@ func (p *namespacePicker) returnLocal() {
 			old := e.active
 			e.rememberPaths()
 			e.active, e.readError = nil, nil
-			searchDone := e.app.installFilesystem(local, views)
+			searchDone := e.app.installFilesystem(local, trees)
 			e.updateHeader()
 			e.closePicker()
 			e.retire(old, searchDone)
