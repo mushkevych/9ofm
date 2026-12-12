@@ -63,13 +63,21 @@ The stable result applies to the controlled accessible fixture. Exclude namespac
 
 The Plan 9 binaries cross-built with Go 1.27.4. The focused native test passed in 10.10 seconds, and host `go test ./commander` passed.
 
+## R5 · Read-only serving and lifecycle · December 12, 2026
+
+On stock 9front amd64 build 11952 in QEMU, a helper replayed the accessible fixture in a private mount namespace and served the replayed bind subtree through stock `exportfs -R`. The existing 9P attachment helper read the expected markers, including the nested bind. The raw 9P client used a create-enabled mount, so the server itself rejected both opening an existing file for write and creating a file. The viewer rejected path traversal and a nested device path. These checks cover the controlled tree and the existing path policy. A synthetic file mounted under an ordinary name remains outside the demonstrated read policy.
+
+A descriptor held by the target was visible in its proc descriptor listing and absent from the replay exporter and attachment helper. The strict replay still rejected the fixture that required the private unnamed channel. A mount with a nonresponding server exercised both the deadline and explicit cancellation. The cancellation began after the pipe received the first mount request. The helper was reaped and emitted no view. Closing the attached replay view reaped the attachment helper, removed its mount directory, and rejected further reads. The caller still saw its original local fixture.
+
+The replayed bind subtree remained readable after the live target replaced its nested bind, after new opens of the original named service were denied, and after the target exited. Serving a read-only view therefore supplies no automatic invalidation when the target or its permissions change. The probe rejected a simulated process Qid mismatch and verified that the exited target could no longer be validated. Actual PID reuse and coherent observation of concurrent namespace mutation remain unverified.
+
+The existing production attachment tests verified that a superseded live attachment preserved both active pane paths and cleaned up its candidate. The reconstruction experiment has no pane integration, so those UI checks apply to live attachment. The supported fixture required a known baseline, a cooperating target held stable during initial replay, accessible sources, and an explicitly scoped export subtree. R4's source-identity and unnamed-channel blockers still apply. F7 stays disabled. [Probe](../../commander/namespace_reconstruction_plan9_test.go) · [Attachment tests](../../commander/namespace_export_plan9_test.go)
+
+The Plan 9 test binaries cross-built with Go 1.27.4. The focused native reconstruction test passed in 10.28 seconds. Native attachment, stalled-service, and content-policy tests passed in the same run, and host `go test ./commander` passed.
+
 ## Remaining research
 
 Work one increment at a time. Record the stock target, fixture assumptions, checks run, and result in this log. Review the diff and make one focused commit per completed increment. If an increment is blocked, record the failing case and its effect on the integration decision.
-
-### R5 · Can a validated view be served read-only for its lifetime?
-
-For any class that passes R4, exercise target exit, PID reuse, permission changes, namespace changes during replay, and stalled helpers. Check inherited descriptors, private mounts, cancellation, and cleanup on each exit path. Verify that helper reads stay within the read-only policy, including synthetic and device files, and that failures preserve 9ofm's namespace and both active pane paths. Record the assumptions needed to keep the view consistent and how the helper enforces them.
 
 ### R6 · Production decision
 

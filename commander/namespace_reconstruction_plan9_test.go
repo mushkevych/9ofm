@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mushkevych/9ofm/internal/exportregistry"
 )
 
 const reconstructionProbeFlag = "--9ofm-reconstruction-probe"
@@ -69,7 +71,20 @@ func readReconstructionView(root string) reconstructionView {
 
 func runReconstructionProbe(args []string) (bool, error) {
 	if len(args) == 3 && args[0] == strictReplayFlag {
-		return true, runStrictReplay(args[1], args[2])
+		if err := applyFixtureReplay(args[2]); err != nil {
+			return true, err
+		}
+		return true, json.NewEncoder(os.Stdout).Encode(readReconstructionView(args[1]))
+	}
+	if len(args) == 3 && args[0] == "--9ofm-replay-export" {
+		if err := applyFixtureReplay(args[2]); err != nil {
+			return true, err
+		}
+		const exporter = "/bin/exportfs"
+		return true, syscall.Exec(exporter, []string{exporter, "-R", "-r", args[1]}, nil)
+	}
+	if len(args) == 3 && args[0] == "--9ofm-replay-write-check" {
+		return true, checkReplayExportWrites(args[1], args[2])
 	}
 	if len(args) < 2 || args[0] != reconstructionProbeFlag {
 		return false, nil
@@ -162,7 +177,13 @@ func TestNamespaceReconstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := exec.Command(binary, reconstructionProbeFlag, root, service)
-	target.ExtraFiles = []*os.File{private}
+	sentinelPath := filepath.Join(root, "target-only-fd")
+	sentinel, err := os.OpenFile(sentinelPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sentinel.Close()
+	target.ExtraFiles = []*os.File{private, sentinel}
 	target.SysProcAttr = &syscall.SysProcAttr{Rfork: syscall.RFNAMEG | syscall.RFNOTEG}
 	target.Stderr = os.Stderr
 	in, err := target.StdinPipe()
@@ -177,6 +198,7 @@ func TestNamespaceReconstruction(t *testing.T) {
 	if err := target.Start(); err != nil {
 		t.Fatal(err)
 	}
+	_ = sentinel.Close()
 	stopped := false
 	defer func() {
 		if !stopped {
@@ -203,6 +225,11 @@ func TestNamespaceReconstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity := namespaceProcessIdentity(fmt.Sprint(target.Process.Pid), info)
+	staleIdentity := identity
+	staleIdentity.qid.Vers++
+	if err := staleIdentity.validate(); err == nil {
+		t.Fatal("mismatched process Qid accepted")
+	}
 	snapshot, err := os.ReadFile(proc + "/ns")
 	if err != nil {
 		t.Fatal(err)
@@ -267,6 +294,8 @@ func TestNamespaceReconstruction(t *testing.T) {
 		t.Fatalf("strict replay: view %+v, want %+v, error %v\n%s", strictView, accessible, err, outcomes)
 	}
 	t.Logf("strict replay matched the accessible live view: %+v\n%s", strictView, outcomes)
+	exported := startReplayedFixtureExport(t, binary, root, raw, service+"-replayed", proc, sentinelPath)
+	checkReplayedFixtureRead(t, exported)
 	t.Run("strict failures", func(t *testing.T) {
 		bindLine := operations[0]
 		mountLine := "mount " + service + " " + filepath.Join(root, "named")
@@ -303,6 +332,9 @@ func TestNamespaceReconstruction(t *testing.T) {
 			stalled := service + "-stalled"
 			postReconstructionService(t, stalled, client)
 			checkStrictFailure(t, binary, root, bindLine+"\nmount "+stalled+" "+filepath.Join(root, "named"), 2, "context deadline exceeded")
+		})
+		t.Run("cancel blocked replay", func(t *testing.T) {
+			checkReplayCancellation(t, binary, root, bindLine, service+"-cancel")
 		})
 	})
 	privateReplay := filepath.Join(root, "private-replay")
@@ -363,6 +395,7 @@ func TestNamespaceReconstruction(t *testing.T) {
 			t.Fatalf("old snapshot replay: view %+v, want %+v, error %v\n%s", replayed, accessible, err, outcomes)
 		}
 		t.Logf("fresh namespace text changed; replay of the old text still succeeded with nested marker %q instead of %q", replayed.Nested, changed.Nested)
+		checkReplayedFixtureRead(t, exported)
 	})
 	if err := os.Rename(filepath.Join(root, "source"), filepath.Join(root, "renamed")); err != nil {
 		t.Fatal(err)
@@ -376,6 +409,8 @@ func TestNamespaceReconstruction(t *testing.T) {
 	} else {
 		t.Logf("named channel after chmod: %s", probeOpenResult(err))
 	}
+	// An established export is separate from later changes to the input service.
+	checkReplayedFixtureRead(t, exported)
 	degraded, diagnostics, err := replayNamespace(binary, root, "-ad", "-n", replay)
 	if err != nil {
 		t.Logf("stale bind and denied service rejected: %v\n%s", err, diagnostics)
@@ -395,6 +430,12 @@ func TestNamespaceReconstruction(t *testing.T) {
 		t.Fatalf("expected target identity to disappear after wait: %v", err)
 	}
 	t.Log("target exited and its process directory disappeared")
+	checkReplayedFixtureRead(t, exported)
+	exported.Close()
+	waitForExportCleanup(t, exported)
+	if _, err := exported.ReadViewerFile("marker", 64); err == nil {
+		t.Fatal("closed replayed view still allows reads")
+	}
 	if _, err := os.Stat(proc + "/ns"); !os.IsNotExist(err) {
 		t.Fatalf("expected the exited process namespace to disappear, got %v", err)
 	}
@@ -402,6 +443,120 @@ func TestNamespaceReconstruction(t *testing.T) {
 	t.Logf("exited process replay error: %v\n%s", err, diagnostics)
 	if view := readReconstructionView(root); view.Bind != "local" || view.Union != "back" || view.NamedEntries != "local-only" || view.Private != "" {
 		t.Fatalf("probe changed the caller's namespace: %+v", view)
+	}
+}
+
+func startReplayedFixtureExport(t *testing.T, binary, root, raw, endpoint, targetProc, sentinel string) *namespaceExport {
+	t.Helper()
+	cmd := exec.Command(binary, "--9ofm-replay-export", filepath.Join(root, "alias"), raw)
+	client := startReconstructionServer(t, cmd, syscall.RFNAMEG|syscall.RFNOTEG)
+	postReconstructionService(t, endpoint, client)
+	service, err := exportregistry.InspectService(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported, err := startNamespaceExport(endpoint, service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		exported.Close()
+		waitForExportCleanup(t, exported)
+	})
+	if _, err := exported.receive(); err != nil {
+		t.Fatal(err)
+	}
+	for _, proc := range []string{targetProc, fmt.Sprintf("/proc/%d", cmd.Process.Pid), fmt.Sprintf("/proc/%d", exported.cmd.Process.Pid)} {
+		fds, err := os.ReadFile(proc + "/fd")
+		if err != nil || bytes.Contains(fds, []byte(sentinel)) != (proc == targetProc) {
+			t.Fatalf("target-only descriptor check at %s: %v\n%s", proc, err, fds)
+		}
+	}
+	_, diagnostics, err := runReplayCommand(exec.Command(binary, "--9ofm-replay-write-check", endpoint, t.TempDir()))
+	if err != nil {
+		t.Fatalf("read-only wire check: %v\n%s", err, diagnostics)
+	}
+	t.Log("stock export rejected write-open and create; target-only descriptor stayed in the target")
+	return exported
+}
+
+func checkReplayExportWrites(endpoint, mount string) error {
+	fd, err := syscall.Open(endpoint, syscall.O_RDWR|syscall.O_CLOEXEC)
+	if err != nil {
+		return err
+	}
+	// Let the kernel send creation requests so this checks exportfs policy.
+	if err := syscall.Mount(fd, -1, mount, syscall.MREPL|syscall.MCREATE, ""); err != nil {
+		_ = syscall.Close(fd)
+		return err
+	}
+	for _, attempt := range []struct {
+		name string
+		mode int
+	}{
+		{"marker", os.O_WRONLY},
+		{"new", os.O_WRONLY | os.O_CREATE | os.O_EXCL},
+	} {
+		file, err := os.OpenFile(filepath.Join(mount, attempt.name), attempt.mode, 0600)
+		if err == nil {
+			file.Close()
+			return fmt.Errorf("replayed export allowed write-open of %q", attempt.name)
+		}
+		if !strings.Contains(strings.ToLower(err.Error()), "read only") {
+			return fmt.Errorf("expected read-only error for %q: %w", attempt.name, err)
+		}
+	}
+	return json.NewEncoder(os.Stdout).Encode(reconstructionView{})
+}
+
+func checkReplayedFixtureRead(t *testing.T, exported *namespaceExport) {
+	t.Helper()
+	for _, file := range []struct{ path, content string }{
+		{"marker", "bound"},
+		{"nested dir/marker", "nested original"},
+	} {
+		data, err := exported.ReadViewerFile(file.path, 64)
+		if err != nil || string(data) != file.content {
+			t.Fatalf("read replayed %q: %q, %v", file.path, data, err)
+		}
+	}
+	for _, file := range []struct{ path, diagnostic string }{
+		{"../private/private-only", "invalid export request"},
+		{"nested dir/dev/cons", "disabled"},
+	} {
+		_, err := exported.ReadViewerFile(file.path, 64)
+		if err == nil || !strings.Contains(err.Error(), file.diagnostic) {
+			t.Fatalf("expected policy rejection for %q: %v", file.path, err)
+		}
+	}
+}
+
+func checkReplayCancellation(t *testing.T, binary, root, bindLine, endpoint string) {
+	t.Helper()
+	client, server, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	defer server.Close()
+	postReconstructionService(t, endpoint, client)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		var header [1]byte
+		if _, err := server.Read(header[:]); err == nil {
+			cancel()
+		}
+	}()
+	raw := bindLine + "\nmount " + endpoint + " " + filepath.Join(root, "named")
+	cmd := exec.Command(binary, strictReplayFlag, root, raw)
+	view, diagnostics, err := runReplayCommandContext(ctx, cmd)
+	if !errors.Is(err, context.Canceled) || view != (reconstructionView{}) ||
+		!strings.Contains(diagnostics, "applying line 2:") || strings.Contains(diagnostics, "applied line 2") {
+		t.Fatalf("cancel blocked replay: %+v, %v\n%s", view, err, diagnostics)
+	}
+	if _, err := os.Stat(fmt.Sprintf("/proc/%d", cmd.Process.Pid)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cancelled replay helper survived cleanup: %v", err)
 	}
 }
 
@@ -435,7 +590,7 @@ func postReconstructionService(t *testing.T, service string, client *os.File) {
 	}
 }
 
-func runStrictReplay(root, raw string) error {
+func applyFixtureReplay(raw string) error {
 	records := parseNamespaceDescription(raw).Records
 	if len(records) == 0 {
 		return errors.New("empty replay")
@@ -447,7 +602,7 @@ func runStrictReplay(root, raw string) error {
 		}
 		fmt.Fprintf(os.Stderr, "applied line %d\n", record.Line)
 	}
-	return json.NewEncoder(os.Stdout).Encode(readReconstructionView(root))
+	return nil
 }
 
 func applyFixtureNamespaceRecord(record namespaceRecord) error {
@@ -536,15 +691,18 @@ func probeOpenResult(err error) string {
 }
 
 func startReconstructionExporter(t *testing.T, directory string) *os.File {
+	return startReconstructionServer(t, exec.Command("/bin/exportfs", "-R", "-r", directory), syscall.RFNOTEG)
+}
+
+func startReconstructionServer(t *testing.T, cmd *exec.Cmd, flags int) *os.File {
 	t.Helper()
 	client, server, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	cmd := exec.Command("/bin/exportfs", "-R", "-r", directory)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = server, server, os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Rfork: syscall.RFNOTEG}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Rfork: flags}
 	err = cmd.Start()
 	_ = server.Close()
 	if err != nil {
@@ -563,6 +721,10 @@ func replayNamespace(binary, root string, options ...string) (reconstructionView
 }
 
 func runReplayCommand(cmd *exec.Cmd) (reconstructionView, string, error) {
+	return runReplayCommandContext(context.Background(), cmd)
+}
+
+func runReplayCommandContext(ctx context.Context, cmd *exec.Cmd) (reconstructionView, string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.SysProcAttr = &syscall.SysProcAttr{Rfork: syscall.RFNAMEG | syscall.RFNOTEG}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -571,7 +733,7 @@ func runReplayCommand(cmd *exec.Cmd) (reconstructionView, string, error) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	select {
 	case err := <-done:
