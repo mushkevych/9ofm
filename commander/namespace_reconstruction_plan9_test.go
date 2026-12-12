@@ -1,6 +1,7 @@
 package commander
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -22,7 +23,8 @@ const strictReplayFlag = "--9ofm-strict-replay"
 var errFailedReplayView = errors.New("failed replay emitted a filesystem view")
 
 type reconstructionView struct {
-	Cwd, Bind, Union, Lower, Named, Private string
+	Cwd, Bind, Nested, Union, Lower, Named, Private                         string
+	AliasEntries, NestedEntries, UnionEntries, NamedEntries, PrivateEntries string
 }
 
 func readReconstructionView(root string) reconstructionView {
@@ -43,11 +45,25 @@ func readReconstructionView(root string) reconstructionView {
 		}
 		return read(filepath.Join(dir, marker))
 	}
+	list := func(dir string) string {
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil {
+			return err.Error()
+		}
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return strings.Join(names, ",")
+	}
 	cwd, _ := os.Getwd()
 	return reconstructionView{
 		Cwd: cwd, Bind: read("alias/marker"), Union: read("union/marker"),
 		Lower: read("union/lower"), Named: mountMarker("named", "named-only", "private-only"),
 		Private: mountMarker("private", "private-only", "named-only"),
+		Nested:  read("alias/nested dir/marker"), AliasEntries: list("alias"),
+		NestedEntries: list("alias/nested dir"), UnionEntries: list("union"),
+		NamedEntries: list("named"), PrivateEntries: list("private"),
 	}
 }
 
@@ -64,12 +80,27 @@ func runReconstructionProbe(args []string) (bool, error) {
 			return true, err
 		}
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(readReconstructionView(root)); err != nil {
+	encoder := json.NewEncoder(os.Stdout)
+	if err := encoder.Encode(readReconstructionView(root)); err != nil {
 		return true, err
 	}
 	if len(args) == 3 {
-		_, err := io.Copy(io.Discard, os.Stdin)
-		return true, err
+		requests := bufio.NewScanner(os.Stdin)
+		for requests.Scan() {
+			switch requests.Text() {
+			case "view":
+			case "change nested bind":
+				if err := syscall.Bind(filepath.Join(root, "front"), filepath.Join(root, "alias/nested dir"), syscall.MREPL); err != nil {
+					return true, err
+				}
+			default:
+				return true, fmt.Errorf("unknown fixture request %q", requests.Text())
+			}
+			if err := encoder.Encode(readReconstructionView(root)); err != nil {
+				return true, err
+			}
+		}
+		return true, requests.Err()
 	}
 	return true, nil
 }
@@ -80,6 +111,9 @@ func setUpProbeNamespace(root, service string) error {
 	}
 	if err := bind("source", "alias", syscall.MREPL); err != nil {
 		return fmt.Errorf("bind alias: %w", err)
+	}
+	if err := bind("nested source's", "alias/nested dir", syscall.MREPL); err != nil {
+		return fmt.Errorf("bind nested directory: %w", err)
 	}
 	if err := bind("front", "union", syscall.MBEFORE); err != nil {
 		return fmt.Errorf("bind union: %w", err)
@@ -100,7 +134,7 @@ func setUpProbeNamespace(root, service string) error {
 
 func TestNamespaceReconstruction(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"source", "alias", "front", "union", "named", "private", "export", "unposted"} {
+	for _, name := range []string{"source", "source/nested dir", "alias", "nested source's", "front", "union", "named", "private", "export", "unposted", "replacement", "replacement/nested dir"} {
 		if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -109,6 +143,8 @@ func TestNamespaceReconstruction(t *testing.T) {
 		"source/marker": "bound", "alias/marker": "local", "union/marker": "back",
 		"front/marker": "front", "union/lower": "lower",
 		"export/named-only": "named export", "unposted/private-only": "unnamed export",
+		"named/local-only": "local mount target", "nested source's/marker": "nested original",
+		"replacement/marker": "replacement",
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
 			t.Fatal(err)
@@ -150,15 +186,15 @@ func TestNamespaceReconstruction(t *testing.T) {
 		}
 	}()
 	var live reconstructionView
-	if err := json.NewDecoder(out).Decode(&live); err != nil {
+	decoder := json.NewDecoder(out)
+	if err := decoder.Decode(&live); err != nil {
 		t.Fatalf("read target view: %v", err)
 	}
-	want := reconstructionView{
-		Cwd: filepath.Join(root, "alias"), Bind: "bound", Union: "front",
-		Lower: "lower", Named: "named export", Private: "unnamed export",
-	}
-	if live != want {
-		t.Fatalf("live view = %+v, want %+v", live, want)
+	if live.Cwd != filepath.Join(root, "alias") || live.Bind != "bound" || live.Nested != "nested original" ||
+		live.Union != "front" || live.Lower != "lower" || live.Named != "named export" || live.Private != "unnamed export" ||
+		live.AliasEntries != "marker,nested dir" || live.NestedEntries != "marker" ||
+		live.NamedEntries != "named-only" || live.PrivateEntries != "private-only" {
+		t.Fatalf("unexpected live fixture view: %+v", live)
 	}
 
 	proc := fmt.Sprintf("/proc/%d", target.Process.Pid)
@@ -186,7 +222,8 @@ func TestNamespaceReconstruction(t *testing.T) {
 
 	// Replay only fixture operations onto the caller's base namespace. The full
 	// snapshot is also probed, but it can contain unrelated boot or terminal mounts.
-	var operations []string
+	var operations, fixture []string
+	privateLine := 0
 	var privateMount namespaceRecord
 	for _, record := range parseNamespaceDescription(string(snapshot)).Records {
 		switch {
@@ -195,8 +232,11 @@ func TestNamespaceReconstruction(t *testing.T) {
 				t.Fatal("ambiguous private mount in fixture")
 			}
 			privateMount = record
+			fixture = append(fixture, record.Raw)
+			privateLine = len(fixture)
 		case strings.HasPrefix(record.Target, root+"/"):
 			operations = append(operations, record.Raw)
+			fixture = append(fixture, record.Raw)
 		}
 	}
 	if privateMount.Kind != "mount" || privateMount.Diagnostic != "" {
@@ -218,21 +258,15 @@ func TestNamespaceReconstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	reconstructed, diagnostics, err := replayNamespace(binary, root, "-a", "-n", replay)
-	if err != nil {
-		t.Fatalf("fixture replay: %v\n%s", err, diagnostics)
+	t.Logf("newns accessible replay: %+v, error %v\n%s", reconstructed, err, diagnostics)
+	raw := strings.Join(operations, "\n")
+	strictView, outcomes, err := strictReplay(binary, root, raw)
+	accessible := live
+	accessible.Private, accessible.PrivateEntries = "", ""
+	if err != nil || strictView != accessible || strings.Count(outcomes, "applied line ") != len(operations) {
+		t.Fatalf("strict replay: view %+v, want %+v, error %v\n%s", strictView, accessible, err, outcomes)
 	}
-	if reconstructed.Bind != want.Bind || reconstructed.Union != want.Union ||
-		reconstructed.Lower != want.Lower || reconstructed.Named != want.Named ||
-		reconstructed.Cwd != want.Cwd {
-		t.Fatalf("replay did not reproduce accessible paths: %+v\n%s", reconstructed, diagnostics)
-	}
-	t.Logf("named channel opened and replayed marker = %q", reconstructed.Named)
-	strictView, outcomes, err := strictReplay(binary, root, strings.Join(operations, "\n"))
-	reconstructed.Private = ""
-	if err != nil || strictView != reconstructed || strings.Count(outcomes, "applied line ") != len(operations) {
-		t.Fatalf("strict replay: view %+v, want %+v, error %v\n%s", strictView, reconstructed, err, outcomes)
-	}
-	t.Logf("strict replay restored the accessible fixture:\n%s", outcomes)
+	t.Logf("strict replay matched the accessible live view: %+v\n%s", strictView, outcomes)
 	t.Run("strict failures", func(t *testing.T) {
 		bindLine := operations[0]
 		mountLine := "mount " + service + " " + filepath.Join(root, "named")
@@ -240,12 +274,14 @@ func TestNamespaceReconstruction(t *testing.T) {
 			{"unknown operation", "unknown", "unrecognized record"},
 			{"missing working directory", "cd " + filepath.Join(root, "missing"), "file does not exist"},
 			{"missing mount target", "mount " + service + " " + filepath.Join(root, "missing"), "mount service"},
-			{"unnamed mount", privateMount.Raw, "unsupported mount channel"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				checkStrictFailure(t, binary, root, bindLine+"\n"+tc.line, 2, tc.diagnostic)
 			})
 		}
+		t.Run("full fixture with unnamed mount", func(t *testing.T) {
+			checkStrictFailure(t, binary, root, strings.Join(fixture, "\n"), privateLine, "unsupported mount channel")
+		})
 		t.Run("denied service", func(t *testing.T) {
 			if err := os.Chmod(service, 0); err != nil {
 				t.Fatal(err)
@@ -274,7 +310,7 @@ func TestNamespaceReconstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	privateView, diagnostics, err := replayNamespace(binary, root, "-a", "-n", privateReplay)
-	t.Logf("private mount replay reproduced target: %t, error %v\n%s", privateView.Private == want.Private, err, diagnostics)
+	t.Logf("private mount replay reproduced target: %t, error %v\n%s", privateView.Private == live.Private, err, diagnostics)
 	full, diagnostics, err := replayNamespace(binary, root, "-n", proc+"/ns")
 	t.Logf("full replay: %+v, error %v\n%s", full, err, diagnostics)
 	if err := identity.validate(); err != nil {
@@ -285,8 +321,52 @@ func TestNamespaceReconstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("strict stale bind", func(t *testing.T) {
-		checkStrictFailure(t, binary, root, strings.Join(operations, "\n"), 1, "file does not exist")
+		checkStrictFailure(t, binary, root, raw, 1, "file does not exist")
 	})
+	if err := os.Rename(filepath.Join(root, "replacement"), filepath.Join(root, "source")); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("same path replacement", func(t *testing.T) {
+		afterReplacement := requestReconstructionView(t, in, decoder, "view")
+		current, err := os.ReadFile(proc + "/ns")
+		if err != nil {
+			t.Fatal(err)
+		}
+		replayed, outcomes, err := strictReplay(binary, root, raw)
+		expected := accessible
+		expected.Bind = "replacement"
+		if afterReplacement != live || err != nil || replayed != expected {
+			t.Fatalf("replacement: live %+v, replay %+v, error %v\n%s", afterReplacement, replayed, err, outcomes)
+		}
+		t.Logf("namespace text unchanged: %t; same listings and CWD, different bind contents: live %q, replay %q",
+			bytes.Equal(snapshot, current), afterReplacement.Bind, replayed.Bind)
+	})
+	if err := os.Rename(filepath.Join(root, "source"), filepath.Join(root, "replacement")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, "renamed"), filepath.Join(root, "source")); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("target topology change", func(t *testing.T) {
+		changed := requestReconstructionView(t, in, decoder, "change nested bind")
+		expected := live
+		expected.Nested = "front"
+		if changed != expected {
+			t.Fatalf("live topology change: got %+v, want %+v", changed, expected)
+		}
+		current, err := os.ReadFile(proc + "/ns")
+		if err != nil || bytes.Equal(snapshot, current) {
+			t.Fatalf("topology change was absent from a fresh namespace read: %v", err)
+		}
+		replayed, outcomes, err := strictReplay(binary, root, raw)
+		if err != nil || replayed != accessible {
+			t.Fatalf("old snapshot replay: view %+v, want %+v, error %v\n%s", replayed, accessible, err, outcomes)
+		}
+		t.Logf("fresh namespace text changed; replay of the old text still succeeded with nested marker %q instead of %q", replayed.Nested, changed.Nested)
+	})
+	if err := os.Rename(filepath.Join(root, "source"), filepath.Join(root, "renamed")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(service, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +380,7 @@ func TestNamespaceReconstruction(t *testing.T) {
 	if err != nil {
 		t.Logf("stale bind and denied service rejected: %v\n%s", err, diagnostics)
 	} else {
-		if degraded.Bind == want.Bind || degraded.Named == want.Named {
+		if degraded.Bind != "local" || degraded.NamedEntries != "local-only" {
 			t.Fatalf("failure fixture did not exercise both errors: %+v", degraded)
 		}
 		t.Logf("stale bind and denied service still exited successfully: %+v\n%s", degraded, diagnostics)
@@ -320,9 +400,21 @@ func TestNamespaceReconstruction(t *testing.T) {
 	}
 	_, diagnostics, err = replayNamespace(binary, root, "-ad", "-n", proc+"/ns")
 	t.Logf("exited process replay error: %v\n%s", err, diagnostics)
-	if view := readReconstructionView(root); view.Bind != "local" || view.Union != "back" || view.Named != "" || view.Private != "" {
+	if view := readReconstructionView(root); view.Bind != "local" || view.Union != "back" || view.NamedEntries != "local-only" || view.Private != "" {
 		t.Fatalf("probe changed the caller's namespace: %+v", view)
 	}
+}
+
+func requestReconstructionView(t *testing.T, input io.Writer, decoder *json.Decoder, request string) reconstructionView {
+	t.Helper()
+	if _, err := fmt.Fprintln(input, request); err != nil {
+		t.Fatal(err)
+	}
+	var view reconstructionView
+	if err := decoder.Decode(&view); err != nil {
+		t.Fatal(err)
+	}
+	return view
 }
 
 func postReconstructionService(t *testing.T, service string, client *os.File) {

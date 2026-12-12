@@ -48,15 +48,24 @@ Direct calls gave reliable operation outcomes for this fixture. The helper opens
 
 The Plan 9 test binaries cross-built with Go 1.27.4. The focused native test passed in 9.86 seconds using the runner above, and host `go test ./commander` passed.
 
+## R4 · Comparison against the live view · December 12, 2026
+
+The cooperating process and isolated replay helper started from the same known baseline on stock 9front amd64 build 11952 in QEMU. For the stable accessible subset, their directory listings, marker contents, and working directory matched. The nested bind used a source with spaces and an apostrophe and a target beneath the first bind. The union listing included both `marker` entries and the lower-layer `lower` entry. Reading `marker` selected the front layer. The named mount hid the local `local-only` file.
+
+Strict replay rejected the complete fixture at the unnamed mount and emitted no view. The live target could still read its distinct unnamed marker. In the stale-bind and denied-service cases, strict replay also emitted no view. The legacy `newns` run reported success and exposed the local bind marker and the local mount-target listing.
+
+Two changes exercised different limits of the recorded description.
+
+- **Source replacement at the recorded path.** After the original source was renamed and a replacement installed at that path, a fresh `/proc/<pid>/ns` read was byte-for-byte identical. Strict replay succeeded and produced the same listings and working directory. Its bind marker read `replacement` while the live process still read `bound`. Detecting the difference required observing the cooperating process's filesystem view.
+- **Explicit topology change in the target.** Replacing the nested bind changed fresh namespace text and the target read `front`. Replaying the earlier text still succeeded and read `nested original`. A fresh description can reveal this change, but the probe did not establish that concurrent reads provide a coherent snapshot.
+
+The stable result applies to the controlled accessible fixture. Exclude namespaces whose source identity and stability cannot be established. Successful replay, matching names and working directories, and matching namespace text are insufficient evidence for that class. The missing unnamed channel remains a separate blocker on this build. F7 stays disabled. [Probe](../../commander/namespace_reconstruction_plan9_test.go) · [Production integration criteria](../components/namespaces/process-namespaces-and-exports.md#reconstruction-criteria)
+
+The Plan 9 binaries cross-built with Go 1.27.4. The focused native test passed in 10.10 seconds, and host `go test ./commander` passed.
+
 ## Remaining research
 
 Work one increment at a time. Record the stock target, fixture assumptions, checks run, and result in this log. Review the diff and make one focused commit per completed increment. If an increment is blocked, record the failing case and its effect on the integration decision.
-
-### R4 · Does successful replay reach the same files?
-
-Compare the helper with the cooperating process from the same known baseline. Check directory entries, marker contents, and the working directory across nested binds, quoted paths, union precedence, lower layers, and named mounts. Include a source replaced at the same path and a local file beneath a failed mount or bind. Both can produce a plausible listing. A matching pathname or a successful system call alone cannot establish identity.
-
-On a stock build with no usable unnamed channel, require explicit refusal of the entire fixture that needs it. Positive coverage for that mount requires reading its distinct marker through a permitted stock interface. Test namespace changes separately from the stable fixture and record which changes the helper can detect. If the source view cannot be established for a proposed class of namespace, exclude that class.
 
 ### R5 · Can a validated view be served read-only for its lifetime?
 
