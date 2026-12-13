@@ -18,6 +18,8 @@ On 9front, entry identity includes server type, device, and QID path. A union ca
 
 Cancel at filesystem step boundaries. Before publication, clean up artifacts still owned by the operation. After publication, preserve verified copies and report the phase and retained paths if source removal or cleanup fails. Inspect recovery entries in the original namespace and verify identities before acting. Directory merges and replacement of a directory are outside the supported operation set. [Recovery procedure](../../../README.md#replacing-an-existing-file)
 
+The Search Results batch error dialog previews at most three entry failures. **Recovery details** lists all entries with retained paths and both endpoints of any Move that reports an error after a mutation. Cancellation preserves the details gathered so far. Press **Esc** to return to the summary.
+
 On 9front, a staged regular-file move requires an eligible entry on its parent's mount. Its copy preserves bytes, permissions and modification time within the documented policy. The editor shares the replacement journal and additionally verifies owner and group. [Move eligibility](../../../fileops/move_plan9.go) · [Plan 9 editor save](../../../commander/model/editor_file_plan9.go)
 
 Regression coverage should assert both visible paths and backing-layer identities when a native union is involved. Exercise collisions, stale selection, partial failure, and retained recovery paths with disposable fixtures. [Native test procedure](../../../README.md#native-9front-tests) · [9front review](../../operational/9front-file-operation-review.md) · [Operational log](../../operational/file-operations.md)

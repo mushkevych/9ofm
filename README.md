@@ -83,6 +83,8 @@ After the search finishes, **F2** renames one entry and **F5 Copy**,
 **F6 Move**, and **F8 Delete** act on marked entries or the current row.
 **Esc** requests cancellation and keeps results already received.
 Cancellation waits for the current filesystem request to return.
+If a batch Copy or Move leaves paths to inspect, open **Recovery details**
+in the error dialog and scroll with the arrow keys or **Page Up / Page Down**.
 [File search guide](agentic_knowledge/components/file-search/file-search.md)
 
 ## Moving files

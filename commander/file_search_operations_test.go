@@ -112,6 +112,9 @@ func TestSearchBatchDuplicateNamesAndPartialMove(t *testing.T) {
 	searchActionKey(app, tcell.KeyF6, "")
 	pressOperationButton(app, operationModal(t, app).GetButton(0))
 	checkSearchActionPage(t, app, "fileOperationError")
+	if form := operationModal(t, app); form.GetButtonCount() != 1 || form.GetButton(0).GetLabel() != "OK" {
+		t.Fatal("a move collision without changes should not offer Recovery details")
+	}
 	checkSearchFile(t, collision, "existing")
 	checkSearchFile(t, one, "first")
 	checkSearchFile(t, filepath.Join(right, "unique"), "third")
