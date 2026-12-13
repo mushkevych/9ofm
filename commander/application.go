@@ -87,35 +87,27 @@ func (app *Application) switchFilesystem(filesystem model.FilesystemSession, alp
 	if app.BottomRow.BlocksContextChanges() {
 		return fmt.Errorf("a file operation is still running")
 	}
-	views, err := loadPaneViews(filesystem, alphaRoot, betaRoot)
+	trees, err := loadPaneTrees(filesystem, alphaRoot, betaRoot)
 	if err != nil {
 		return err
 	}
-	app.installFilesystem(filesystem, views)
+	app.installFilesystem(filesystem, trees)
 	return nil
 }
 
-func loadPaneViews(filesystem model.FilesystemSession, alphaRoot, betaRoot string) ([2]*view.FileTreeView, error) {
-	var views [2]*view.FileTreeView
+func loadPaneTrees(filesystem model.FilesystemSession, alphaRoot, betaRoot string) ([2]*model.FileTreeModel, error) {
+	var trees [2]*model.FileTreeModel
 	for i, path := range [...]string{alphaRoot, betaRoot} {
 		var err error
-		views[i], err = loadPaneView(filesystem, path)
+		trees[i], err = filesystem.ReadFileTree(path)
 		if err != nil {
-			return views, fmt.Errorf("panel %c: %w", 'A'+i, err)
+			return trees, fmt.Errorf("panel %c: %w", 'A'+i, err)
 		}
 	}
-	return views, nil
+	return trees, nil
 }
 
-func loadPaneView(filesystem model.FilesystemSession, path string) (*view.FileTreeView, error) {
-	tree, err := filesystem.ReadFileTree(path)
-	if err != nil {
-		return nil, err
-	}
-	return view.NewFileTreeView(tree)
-}
-
-func (app *Application) installFilesystem(filesystem model.FilesystemSession, views [2]*view.FileTreeView) <-chan struct{} {
+func (app *Application) installFilesystem(filesystem model.FilesystemSession, trees [2]*model.FileTreeModel) <-chan struct{} {
 	var detached <-chan struct{}
 	if app.filesystem.ContextID() != filesystem.ContextID() {
 		detached = app.searches.Detach(app.filesystem.ContextID())
@@ -123,7 +115,7 @@ func (app *Application) installFilesystem(filesystem model.FilesystemSession, vi
 	}
 	app.filesystem = filesystem
 	for i, panel := range [...]*controller.FilePanelController{app.AlphaPanel, app.BetaPanel} {
-		panel.InstallFilesystem(filesystem, views[i])
+		panel.InstallFilesystem(filesystem, trees[i])
 	}
 	return detached
 }
@@ -254,7 +246,7 @@ func (app *Application) registerGlobalKeymaps() error {
 			}
 			return event
 		}
-		if name == editorPreviewPage || name == fileViewerPage || name == fileEditorPage || name == viewerDialogPage {
+		if name == fileViewerPage || name == fileEditorPage || name == viewerDialogPage {
 			if event.Key() == tcell.KeyCtrlC {
 				if name == fileEditorPage {
 					if focus := app.tviewApp.GetFocus(); focus != nil {
@@ -295,9 +287,6 @@ func (app *Application) registerGlobalKeymaps() error {
 			return event
 		}
 		switch event.Key() {
-		case tcell.KeyCtrlE:
-			app.openEditorPreview()
-			return nil
 		case tcell.KeyTab:
 			if err := app.ToggleActiveFilePanel(); err != nil {
 				log.WithError(err).Error("switch file panes")

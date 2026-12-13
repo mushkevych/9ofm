@@ -97,7 +97,7 @@ func (c *FxxController) runOperation(action, target string, op fileOperation, ap
 		update()
 	})
 	update()
-	c.showModalForm("fileOperationProgress", modal, focus)
+	c.showModal("fileOperationProgress", modal, focus)
 	go func() {
 		defer close(work.done)
 		defer cancel()

@@ -14,7 +14,7 @@ import (
 	"github.com/mushkevych/9ofm/commander/view"
 )
 
-func TestEditorPreviewRestoresCommander(t *testing.T) {
+func TestFileViewerRestoresCommander(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "selected.txt"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -34,15 +34,15 @@ func TestEditorPreviewRestoresCommander(t *testing.T) {
 	capture := ui.GetInputCapture()
 	for _, exit := range []string{"Escape", "F10", "mouse"} {
 		t.Run(exit, func(t *testing.T) {
-			if capture(tcell.NewEventKey(tcell.KeyCtrlE, "", tcell.ModNone)) != nil {
+			if capture(tcell.NewEventKey(tcell.KeyF3, "", tcell.ModNone)) != nil {
 				t.Fatal("opening shortcut was forwarded")
 			}
 			name, page := app.pages.GetFrontPage()
-			if name != editorPreviewPage || ui.GetFocus() == pane {
-				t.Fatal("editor preview did not take focus")
+			if name != fileViewerPage || ui.GetFocus() == pane {
+				t.Fatal("file viewer did not take focus")
 			}
 			page.SetRect(0, 0, 24, 5)
-			for _, key := range []tcell.Key{tcell.KeyTab, tcell.KeyF8, tcell.KeyCtrlN, tcell.KeyCtrlE} {
+			for _, key := range []tcell.Key{tcell.KeyTab, tcell.KeyF6, tcell.KeyCtrlN} {
 				event := tcell.NewEventKey(key, "", tcell.ModNone)
 				if capture(event) != event {
 					t.Fatalf("key %v was intercepted by the commander", key)
@@ -51,7 +51,7 @@ func TestEditorPreviewRestoresCommander(t *testing.T) {
 			}
 
 			if exit == "mouse" {
-				event := tcell.NewEventMouse(3, 4, tcell.ButtonNone, tcell.ModNone)
+				event := tcell.NewEventMouse(23, 4, tcell.ButtonNone, tcell.ModNone)
 				consumed, _ := page.MouseHandler()(tview.MouseLeftClick, event, ui.SetFocus)
 				if !consumed {
 					t.Fatal("exit button did not consume the click")
@@ -69,7 +69,7 @@ func TestEditorPreviewRestoresCommander(t *testing.T) {
 			}
 
 			name, _ = app.pages.GetFrontPage()
-			if name != mainPage || app.pages.HasPage(editorPreviewPage) || ui.GetFocus() != pane {
+			if name != mainPage || app.pages.HasPage(fileViewerPage) || ui.GetFocus() != pane {
 				t.Fatal("closing did not restore the commander and its prior focus")
 			}
 			if node := app.BetaPanel.GetSelectedFileNode(); node != selected {

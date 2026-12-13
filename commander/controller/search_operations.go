@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
@@ -22,6 +23,31 @@ type SearchChange struct {
 	Source, Destination string
 	Renamed             *filesearch.Result
 	Removed             []string
+}
+
+type searchBatchRecoveryEntry struct {
+	source, destination string
+	retained            []string
+}
+
+type searchBatchRecoveryError struct {
+	err     error
+	entries []searchBatchRecoveryEntry
+}
+
+func (e *searchBatchRecoveryError) Error() string { return e.err.Error() }
+func (e *searchBatchRecoveryError) Unwrap() error { return e.err }
+
+func (e *searchBatchRecoveryError) details() string {
+	var text strings.Builder
+	text.WriteString("Inspect these paths in the original namespace before retrying.\n")
+	for _, entry := range e.entries {
+		fmt.Fprintf(&text, "\nSource  %q\nDestination  %q\n", entry.source, entry.destination)
+		for _, path := range entry.retained {
+			fmt.Fprintf(&text, "Retained path  %q\n", path)
+		}
+	}
+	return text.String()
 }
 
 // SearchOperation uses the commander dialogs and engine with explicit sources.
@@ -168,32 +194,52 @@ func (c *FxxController) confirmSearchBatch(key tcell.Key, op fileOperation, resu
 		op.path = fmt.Sprintf("%d search results", len(results))
 		filesystem := op.source.filesystem
 		return c.runOperation(action, destination, op, func(ctx context.Context) (fileops.Result, error) {
-			var failures []error
-			var failed int
-			for i, request := range requests {
-				if ctx.Err() != nil {
-					break
-				}
-				result, err := fileops.Result{}, filesystem.ValidateSearchResult(results[i])
-				if err == nil {
-					result, err = apply(ctx, request)
-				}
-				if change, ok := searchChange(key, results[i], request.Destination, result, err); ok {
-					changes = append(changes, change)
-				}
-				if err != nil {
-					failed++
-					if len(failures) < 3 {
-						failures = append(failures, fmt.Errorf("%s: %w", view.SingleLine(request.Source), err))
-					}
-				}
-			}
-			if failed > len(failures) {
-				failures = append(failures, fmt.Errorf("%d more entries failed", failed-len(failures)))
-			}
-			return fileops.Result{Changed: len(changes) > 0}, errors.Join(errors.Join(failures...), ctx.Err())
+			var err error
+			changes, err = runSearchBatch(ctx, key, results, requests, filesystem.ValidateSearchResult, apply)
+			return fileops.Result{Changed: len(changes) > 0}, err
 		})
 	})
+}
+
+func runSearchBatch(ctx context.Context, key tcell.Key, results []filesearch.Result, requests []fileops.Request,
+	validate func(filesearch.Result) error, apply func(context.Context, fileops.Request) (fileops.Result, error)) ([]SearchChange, error) {
+	var changes []SearchChange
+	var recovery []searchBatchRecoveryEntry
+	var failures []error
+	var failed int
+	for i, request := range requests {
+		if ctx.Err() != nil {
+			break
+		}
+		result, err := fileops.Result{}, validate(results[i])
+		if err == nil {
+			result, err = apply(ctx, request)
+		}
+		if change, ok := searchChange(key, results[i], request.Destination, result, err); ok {
+			changes = append(changes, change)
+		}
+		if err == nil {
+			continue
+		}
+		if len(result.Retained) != 0 || key == tcell.KeyF6 && (result.Changed || result.Published) {
+			recovery = append(recovery, searchBatchRecoveryEntry{request.Source, request.Destination, result.Retained})
+		}
+		failed++
+		if len(failures) < 3 {
+			failures = append(failures, fmt.Errorf("%s: %w", view.SingleLine(request.Source), err))
+		}
+	}
+	switch more := failed - len(failures); {
+	case more == 1:
+		failures = append(failures, errors.New("1 more entry failed"))
+	case more > 1:
+		failures = append(failures, fmt.Errorf("%d more entries failed", more))
+	}
+	err := errors.Join(append(failures, ctx.Err())...)
+	if len(recovery) != 0 {
+		err = &searchBatchRecoveryError{err: err, entries: recovery}
+	}
+	return changes, err
 }
 
 func searchChange(key tcell.Key, source filesearch.Result, destination string, result fileops.Result, err error) (SearchChange, bool) {

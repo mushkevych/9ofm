@@ -20,10 +20,8 @@ by a resize cannot activate the new layout.
 
 The test binaries ran on 9front AMD64 in an isolated QEMU guest. The
 commander, controller, model, fileops, export, registry, view, and terminal
-suites passed. The filesystem and namespace tests use disposable fixtures.
-The mock UI tests in these binaries still use simulated terminals. Preserve
-the case of the golden filenames when transferring `commander/view/testdata`.
-A tar archive preserves the names when transferring through an ISO.
+suites passed. The filesystem and namespace tests used disposable fixtures.
+The mock UI tests ran against simulated terminals.
 
 A separate 120 × 48 serial smoke test used `TERM=xterm` through the Plan 9
 terminal adapter. The stream used the standard eight indexed ANSI colors.
@@ -39,27 +37,12 @@ The adapter rendered 120 × 48, 80 × 36, 80 × 24 with the size warning, and
 The initial run verified the serial path. The contrast correction below
 adds graphical rio coverage.
 
-## Reference geometry
+## Reproduction
 
-In rio or Drawterm, start a `vt -xbr` shell and adjust the window until
-`echo $COLS $LINES` reports 120 and 48. The required pixel rectangle depends
-on the font, border, and host display scaling. The application uses the
-terminal's reported columns and rows.
-
-For interactive coverage, resize from 120 × 48 to 80 × 36, then below
-minimum and back. Verify the active pane and selected entry, search in VIEW,
-and resize with an unsaved EDIT buffer. Open a remove or replacement
-confirmation for a disposable entry and cancel with Escape after resize.
-In the Context Viewer, repeat while its attachment prompt is open. Check
-the displayed context and that cancel restores the previous focus.
-
-The native adapter polls the dimensions published by `vt`. Updates depend
-on the host publishing the new dimensions. Explicit `TCELL_COLS` and
-`TCELL_LINES` overrides fix the dimensions for test transports such as serial
-and should be left unset during a native resize test. Native `vt` handles
-mouse input locally in the previously tested setup. Use the function keys
-and Escape in that environment. See [earlier native viewer and editor
-validation](viewer_editor_validation.md).
+For the current graphical resize, focus, and input procedure, see the
+[graphical smoke test](../project/validation.md#graphical-terminal-smoke-test).
+Earlier viewer and editor behavior is recorded in the
+[native terminal validation](viewer-editor.md#native-terminal-behavior).
 
 ## Graphite contrast correction
 

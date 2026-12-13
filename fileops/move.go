@@ -60,6 +60,12 @@ func moveWith(ctx context.Context, r Request, ops movePrimitives) (Result, error
 		return Result{}, r.failure(PhaseValidate, err)
 	}
 
+	if runtime.GOOS == "plan9" && sameParent && from.path != to.path {
+		// Two unions can report the same first directory and still resolve
+		// their children differently. Rewriting the target is unsafe.
+		return Result{}, r.failure(PhaseRename, fmt.Errorf("cannot move between distinct paths to the same Plan 9 directory %q and %q: %w",
+			from.path, to.path, errors.ErrUnsupported))
+	}
 	if err := errors.Join(from.check(), to.check(), checkSource(r.Source, r.ExpectedSource, os.Lstat), ctx.Err()); err != nil {
 		return Result{}, r.failure(PhaseRename, err)
 	}
@@ -75,7 +81,7 @@ func moveWith(ctx context.Context, r Request, ops movePrimitives) (Result, error
 	}
 	err = ops.rename(r.Source, target)
 	if err == nil {
-		return Result{Changed: true}, nil
+		return verifyNativeRename(r)
 	}
 	if sameParent || (!errors.Is(err, errNativeRelocation) && !isCrossDevice(err)) {
 		return Result{}, r.failure(PhaseRename, err)
@@ -309,6 +315,10 @@ func verifyPublished(ctx context.Context, published *copyArtifact, digest []byte
 	if err != nil {
 		return nil, err
 	}
+	return verifyPublishedMetadata(ctx, published, info, digest)
+}
+
+func verifyPublishedMetadata(ctx context.Context, published *copyArtifact, info os.FileInfo, digest []byte) (os.FileInfo, error) {
 	if sameMoveMetadata(published.info, info) {
 		return info, nil
 	}

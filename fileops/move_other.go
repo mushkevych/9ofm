@@ -16,3 +16,5 @@ func eligibleMoveSource(path string, file, _ os.FileInfo) error {
 }
 
 func eligibleMoveParent(string, os.FileInfo) error { return nil }
+
+func checkReplaceBoundary(string) error { return nil }

@@ -26,17 +26,6 @@ type EditorPage struct {
 	bar             *ActionBar
 }
 
-func NewEditorPage(text string, exit func()) *EditorPage {
-	return newEditorPage("Editor preview", "", text, exit)
-}
-
-func NewFileViewer(path, text string, search func(string, func(string)), exit func()) *EditorPage {
-	page := newEditorPage("VIEW [RO]", path, text, exit)
-	page.search = search
-	page.updateActions()
-	return page
-}
-
 func NewFileEditor(path, text string, search func(string, func(string)), replace func(string, func(string, string)), exit func()) (*EditorPage, error) {
 	page := NewFileViewer(path, text, search, exit)
 	page.mode = "EDIT"
@@ -126,12 +115,13 @@ func (p *EditorPage) openReplace() {
 	})
 }
 
-func newEditorPage(mode, path, text string, exit func()) *EditorPage {
+func NewFileViewer(path, text string, search func(string, func(string)), exit func()) *EditorPage {
 	page := &EditorPage{
 		Box:      tview.NewBox(),
 		viewport: newEditorViewport(path, text),
-		mode:     mode,
+		mode:     "VIEW [RO]",
 		path:     path,
+		search:   search,
 		exit:     exit,
 		bar:      NewActionBar(Graphite(16)),
 	}

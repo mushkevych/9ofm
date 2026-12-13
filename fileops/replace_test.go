@@ -47,7 +47,7 @@ func TestReplaceNativeAndStaged(t *testing.T) {
 
 func TestReplaceFaultsRetainRecoveryData(t *testing.T) {
 	failure := errors.New("injected failure")
-	for _, name := range []string{"before backup", "after backup", "before publish", "after publish", "foreign entry", "remove source", "remove backup"} {
+	for _, name := range []string{"before backup", "after backup", "before publish", "after publish", "unverified publish", "foreign entry", "remove source", "remove backup"} {
 		t.Run(name, func(t *testing.T) {
 			r := replacementFixture(t, true)
 			ops := movePrimitives{renameNoReplace, io.Copy, preserveMoveMetadata, os.Remove}
@@ -68,6 +68,8 @@ func TestReplaceFaultsRetainRecoveryData(t *testing.T) {
 						return failure
 					case "after publish":
 						return errors.Join(renameNoReplace(from, to), failure)
+					case "unverified publish":
+						return renameNoReplace(from, to+"-elsewhere")
 					case "foreign entry":
 						return errors.Join(os.WriteFile(to, []byte("foreign"), 0600), fs.ErrExist)
 					}
@@ -107,6 +109,11 @@ func TestReplaceFaultsRetainRecoveryData(t *testing.T) {
 					}
 				case "foreign entry":
 					assertMoveData(t, r.Destination, []byte("foreign"))
+				case "unverified publish":
+					if result.Published || !result.Changed || !absent(r.Destination) || strings.Contains(string(record), `"phase":"published"`) {
+						t.Fatalf("unverified publication was marked complete: %+v, record %s", result, record)
+					}
+					assertMoveData(t, r.Destination+"-elsewhere", []byte("incoming"))
 				default:
 					assertMoveData(t, r.Destination, []byte("incoming"))
 				}

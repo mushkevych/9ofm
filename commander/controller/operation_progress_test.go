@@ -12,7 +12,6 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/gdamore/tcell/v3/vt"
 	"github.com/mushkevych/9ofm/commander/model"
-	"github.com/mushkevych/9ofm/commander/view"
 	"github.com/mushkevych/9ofm/fileops"
 )
 
@@ -40,11 +39,7 @@ func testOperationWorker(t *testing.T, cancelKey tcell.Key) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v, err := view.NewFileTreeView(tree)
-		if err != nil {
-			t.Fatal(err)
-		}
-		panes[i].InstallFilesystem(filesystem, v)
+		panes[i].InstallFilesystem(filesystem, tree)
 	}
 	panes[0].table.Select(2, 0)
 	commands.SetFilePanels(panes[0], panes[1])

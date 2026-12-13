@@ -11,6 +11,7 @@ import (
 
 	tview "codeberg.org/tslocum/cview"
 	"github.com/gdamore/tcell/v3"
+	"github.com/mushkevych/9ofm/commander/model"
 	"github.com/mushkevych/9ofm/commander/view"
 	"github.com/mushkevych/9ofm/fileops"
 	log "github.com/sirupsen/logrus"
@@ -26,6 +27,7 @@ type FxxController struct {
 	theme             view.Theme
 	modalPage         string
 	restoreFocus      tview.Primitive
+	modalBack         func()
 	operationWorkers  bool
 	operationWork     atomic.Pointer[operationWork]
 	operationUpdateMu sync.Mutex
@@ -116,7 +118,11 @@ func (c *FxxController) HandleKey(key tcell.Key) bool {
 	if c.modalPage != "" {
 		switch key {
 		case tcell.KeyEscape:
-			c.closeModal()
+			if c.modalBack != nil {
+				c.modalBack()
+			} else {
+				c.closeModal()
+			}
 			return true
 		case tcell.KeyCtrlC:
 			return true
@@ -193,8 +199,9 @@ func (c *FxxController) captureFileOperation(selectEntry bool) (fileOperation, e
 		return fileOperation{}, fmt.Errorf("the selected filesystem is read-only")
 	}
 	path := source.GetPwd()
+	var node *model.FileNode
 	if selectEntry {
-		node := source.GetSelectedFileNode()
+		node = source.GetSelectedFileNode()
 		if node == nil {
 			return fileOperation{}, fmt.Errorf("select a file or directory")
 		}
@@ -210,6 +217,12 @@ func (c *FxxController) captureFileOperation(selectEntry bool) (fileOperation, e
 	info, err := stat(path)
 	if err != nil {
 		return fileOperation{}, fmt.Errorf("check operation source: %w", err)
+	}
+	if node != nil && !node.Data.FileInfo.SameEntry(info) {
+		return fileOperation{}, errors.Join(
+			fmt.Errorf("the selected entry %q changed since the pane was loaded. Review the entry before retrying", path),
+			source.RefreshKeepingSelection(),
+		)
 	}
 	if !selectEntry && !info.IsDir() {
 		return fileOperation{}, fmt.Errorf("the active pane path %q is no longer a directory", path)
@@ -246,27 +259,15 @@ func (op fileOperation) validateLocalSource() error {
 	return nil
 }
 
-func (c *FxxController) confirmFileOperation(formID string, modal *view.Dialog, op fileOperation, apply func() error, replace ...func() error) {
+func (c *FxxController) confirmFileOperation(formID string, modal *view.Dialog, op fileOperation, apply func() error) {
 	focus := op.restoreFocus()
 	modal.AddButtons([]string{"OK", "Cancel"})
 	if formID == "formReplace" || formID == "formRmdir" {
 		modal.SetFocus(modal.GetForm().GetFormItemCount() + 1)
 	}
-	if len(replace) > 0 {
-		modal.AddButtons([]string{"Replace…"})
-	}
 	modal.SetDoneFunc(func(_ int, label string) {
 		c.closeModal()
-		switch label {
-		case "Replace…":
-			if err := op.validateContext(); err != nil {
-				c.showError(err, focus)
-			} else if err := replace[0](); err != nil {
-				c.showError(err, focus)
-			}
-			return
-		case "OK":
-		default:
+		if label != "OK" {
 			return
 		}
 		err := op.validateContext()
@@ -277,7 +278,7 @@ func (c *FxxController) confirmFileOperation(formID string, modal *view.Dialog, 
 			c.showError(err, focus)
 		}
 	})
-	c.showModalForm(formID, modal, focus)
+	c.showModal(formID, modal, focus)
 }
 
 // ignoreInput keeps the captured path in the Remove prompt read-only.
@@ -331,10 +332,10 @@ func (c *FxxController) renameFile(op fileOperation) {
 		if op.after != nil {
 			return op.refreshResult(target, result, err)
 		}
-		if err != nil || !result.Changed {
+		if !result.Changed {
 			return err
 		}
-		return op.refreshAffected()
+		return errors.Join(err, op.refreshAffected())
 	})
 }
 
@@ -371,32 +372,28 @@ func (c *FxxController) transferFile(op fileOperation, formID, action string, ap
 		if err != nil {
 			return err
 		}
+		if formID == "formMove" {
+			existing, err := os.Lstat(target)
+			if err == nil && !os.SameFile(op.info, existing) {
+				if !op.info.Mode().IsRegular() || !existing.Mode().IsRegular() {
+					return fmt.Errorf("cannot move to occupied path %q: %w", target, os.ErrExist)
+				}
+				c.confirmReplace(op, target, existing)
+				return nil
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("inspect move destination: %w", err)
+			}
+		}
 		request := op.request(target)
 		return c.runOperation(action, target, op, func(ctx context.Context) (fileops.Result, error) {
 			return apply(ctx, request)
 		})
 	}
-	if formID == "formMove" {
-		c.confirmFileOperation(formID, modal, op, run, func() error {
-			target, err := operationDestination(directory, destination.GetText())
-			if err != nil {
-				return err
-			}
-			return c.confirmReplace(op, target)
-		})
-	} else {
-		c.confirmFileOperation(formID, modal, op, run)
-	}
+	c.confirmFileOperation(formID, modal, op, run)
 }
 
-func (c *FxxController) confirmReplace(op fileOperation, target string) error {
-	info, err := os.Lstat(target)
-	if err != nil {
-		return fmt.Errorf("inspect existing replacement destination: %w", err)
-	}
-	if !op.info.Mode().IsRegular() || !info.Mode().IsRegular() || os.SameFile(op.info, info) {
-		return fmt.Errorf("replacement requires two distinct regular files")
-	}
+func (c *FxxController) confirmReplace(op fileOperation, target string, info os.FileInfo) {
 	modal := view.NewDialog(c.theme, c.theme.Error)
 	modal.SetTitle("Confirm Replace")
 	modal.SetText(tview.Escape(fmt.Sprintf(
@@ -411,7 +408,6 @@ func (c *FxxController) confirmReplace(op fileOperation, target string) error {
 			return fileops.Replace(ctx, request)
 		})
 	})
-	return nil
 }
 
 func (c *FxxController) F7() error {
@@ -474,7 +470,7 @@ func (c *FxxController) F10() error {
 			c.tviewApp.Stop()
 		}
 	})
-	c.showModalForm("formQuit", modal, c.paneFocus())
+	c.showModal("formQuit", modal, c.paneFocus())
 	return nil
 }
 
@@ -488,10 +484,40 @@ func (c *FxxController) paneFocus() tview.Primitive {
 func (c *FxxController) showError(err error, focus tview.Primitive) {
 	modal := view.NewDialog(c.theme, c.theme.Error)
 	modal.SetTitle("File operation error")
-	modal.SetText(tview.Escape(err.Error()))
-	modal.AddButtons([]string{"OK"})
-	modal.SetDoneFunc(func(int, string) { c.closeModal() })
-	c.showModalForm("fileOperationError", modal, focus)
+	summary := err.Error()
+	var recovery *searchBatchRecoveryError
+	if errors.As(err, &recovery) {
+		summary = fmt.Sprintf("Entries to inspect: %d\n%s", len(recovery.entries), summary)
+		modal.AddButtons([]string{"Recovery details", "OK"})
+	} else {
+		modal.AddButtons([]string{"OK"})
+	}
+	modal.SetText(tview.Escape(summary))
+	modal.SetDoneFunc(func(_ int, label string) {
+		c.closeModal()
+		if label == "Recovery details" {
+			c.showSearchBatchRecovery(recovery, focus, func() { c.showError(err, focus) })
+		}
+	})
+	c.showModal("fileOperationError", modal, focus)
+}
+
+func (c *FxxController) showSearchBatchRecovery(recovery *searchBatchRecoveryError, focus tview.Primitive, back func()) {
+	details := tview.NewTextView()
+	details.SetBorder(true)
+	details.SetTitle("Recovery details · Esc back")
+	details.SetBorderColor(c.theme.ActiveBorder.GetForeground())
+	details.SetBackgroundColor(c.theme.Content.GetBackground())
+	details.SetTextColor(c.theme.Content.GetForeground())
+	details.SetScrollable(true)
+	details.SetWrap(true)
+	details.SetWordWrap(false)
+	details.SetText(recovery.details())
+	c.showModal("fileOperationRecovery", details, focus)
+	c.modalBack = func() {
+		c.closeModal()
+		back()
+	}
 }
 
 // DismissModalFor closes a pending dialog owned by an invalidated view.
@@ -503,12 +529,12 @@ func (c *FxxController) DismissModalFor(focus tview.Primitive) {
 
 func (c *FxxController) closeModal() {
 	page, focus := c.modalPage, c.restoreFocus
-	c.modalPage, c.restoreFocus = "", nil
+	c.modalPage, c.restoreFocus, c.modalBack = "", nil, nil
 	c.pages.RemovePage(page)
 	c.tviewApp.SetFocus(focus)
 }
 
-func (c *FxxController) showModalForm(formID string, form *view.Dialog, focus tview.Primitive) {
+func (c *FxxController) showModal(formID string, form tview.Primitive, focus tview.Primitive) {
 	c.modalPage, c.restoreFocus = formID, focus
 	c.pages.AddPage(formID, form, true, true)
 	c.tviewApp.SetFocus(form)

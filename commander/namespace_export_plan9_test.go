@@ -139,8 +139,8 @@ func TestNamespaceExportHelper(t *testing.T) {
 		t.Fatalf("search attached namespace: %+v, %v", report, err)
 	}
 	saved := [2]string{"/left", "/right/nested"}
-	panes, fallback, err := loadExportPaneViews(session, saved)
-	if err != nil || fallback != [2]bool{} || panes[0].ModelTree.GetPwd() != "/left" || panes[1].ModelTree.GetPwd() != "/right/nested" {
+	panes, fallback, err := loadExportPaneTrees(session, saved)
+	if err != nil || fallback != [2]bool{} || panes[0].GetPwd() != "/left" || panes[1].GetPwd() != "/right/nested" {
 		t.Fatalf("restore exported paths, fallback %v: %v", fallback, err)
 	}
 	t.Run("search actions on live attachment", func(t *testing.T) {
@@ -184,15 +184,15 @@ func TestNamespaceExportHelper(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(root, "right")); err != nil {
 		t.Fatal(err)
 	}
-	panes, fallback, err = loadExportPaneViews(session, saved)
-	if err != nil || fallback != [2]bool{false, true} || panes[0].ModelTree.GetPwd() != "/left" || panes[1].ModelTree.GetPwd() != "/" {
+	panes, fallback, err = loadExportPaneTrees(session, saved)
+	if err != nil || fallback != [2]bool{false, true} || panes[0].GetPwd() != "/left" || panes[1].GetPwd() != "/" {
 		t.Fatalf("restore after removing right path, fallback %v: %v", fallback, err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "right"), []byte("file"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	panes, fallback, err = loadExportPaneViews(session, saved)
-	if err != nil || fallback != [2]bool{false, true} || panes[1].ModelTree.GetPwd() != "/" {
+	panes, fallback, err = loadExportPaneTrees(session, saved)
+	if err != nil || fallback != [2]bool{false, true} || panes[1].GetPwd() != "/" {
 		t.Fatalf("restore after replacing directory with file, fallback %v: %v", fallback, err)
 	}
 

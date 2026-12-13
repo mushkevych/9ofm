@@ -141,3 +141,50 @@ func TestEditorFilePlan9RefusesBoundFile(t *testing.T) {
 		t.Fatalf("save availability for bound file: %v", err)
 	}
 }
+
+func TestEditorFilePlan9RefusesSameMountBoundFile(t *testing.T) {
+	dir := t.TempDir()
+	path, bound := filepath.Join(dir, "source file"), filepath.Join(dir, "bound file")
+	for _, name := range []string{path, bound} {
+		if err := os.WriteFile(name, []byte(filepath.Base(name)), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := syscall.Bind(bound, path, syscall.MREPL); err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Unmount("", path)
+
+	file, data, err := NewLocalFilesystemSession().OpenEditorFile(path, 64)
+	if err != nil || string(data) != "bound file" {
+		t.Fatalf("open bound file: %q, %v", data, err)
+	}
+	defer file.Close()
+	if err := file.SaveUnavailable(); !errors.Is(err, ErrSaveUnsupported) {
+		t.Fatalf("save availability for bound file: %v", err)
+	}
+}
+
+func TestEditorFilePlan9RefusesFileBoundDuringSave(t *testing.T) {
+	file, path, journal := plan9EditorFixture(t)
+	err := file.save([]byte("edited"), func(f *os.File, data []byte) (int, error) {
+		// Keep the same QID and contents so only the mount-table check can
+		// detect the new boundary before the backup rename.
+		if err := syscall.Bind(path, path, syscall.MREPL); err != nil {
+			return 0, err
+		}
+		t.Cleanup(func() {
+			if err := syscall.Unmount("", path); err != nil {
+				t.Error(err)
+			}
+		})
+		return f.Write(data)
+	})
+	if !errors.Is(err, ErrSaveUnsupported) {
+		t.Fatalf("save = %v; want unsupported", err)
+	}
+	checkPlan9EditorDisk(t, path, "original")
+	if _, err := os.Stat(journal); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recovery directory should not have been created: %v", err)
+	}
+}

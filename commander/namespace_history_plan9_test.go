@@ -105,7 +105,7 @@ func TestNamespaceHistoryFallbackPolicy(t *testing.T) {
 				errors: tc.faults,
 			}
 			session := model.NewReadOnlyFilesystemSession(root)
-			panes, fallback, err := loadExportPaneViews(session, [2]string{"/left", "/right"})
+			panes, fallback, err := loadExportPaneTrees(session, [2]string{"/left", "/right"})
 			if !errors.Is(err, tc.wantErr) || fallback != [2]bool{false, tc.fallback} {
 				t.Fatalf("load error = %v, fallback = %v", err, fallback)
 			}
@@ -115,7 +115,7 @@ func TestNamespaceHistoryFallbackPolicy(t *testing.T) {
 				}
 				return
 			}
-			if left, right := panes[0].ModelTree.GetPwd(), panes[1].ModelTree.GetPwd(); left != "/left" || right != tc.wantPath {
+			if left, right := panes[0].GetPwd(), panes[1].GetPwd(); left != "/left" || right != tc.wantPath {
 				t.Fatalf("pane paths = %q, %q, want /left, %q", left, right, tc.wantPath)
 			}
 		})

@@ -18,25 +18,6 @@ import (
 	"github.com/mushkevych/9ofm/filesearch"
 )
 
-const editorPreviewPage = "editorPreview"
-
-const editorPreviewText = `This preview contains a read-only buffer.
-Use the arrow keys or Page Up and Page Down to navigate.
-You can also scroll with the mouse.
-`
-
-func (app *Application) openEditorPreview() {
-	previousFocus := app.tviewApp.GetFocus()
-	page := view.NewEditorPage(editorPreviewText, func() {
-		app.pages.SwitchToPage(mainPage)
-		app.pages.RemovePage(editorPreviewPage)
-		app.tviewApp.SetFocus(previousFocus)
-	})
-	page.SetTheme(app.theme)
-	app.pages.AddAndSwitchToPage(editorPreviewPage, page, true)
-	app.tviewApp.SetFocus(page)
-}
-
 const (
 	fileViewerPage   = "fileViewer"
 	fileEditorPage   = "fileEditor"

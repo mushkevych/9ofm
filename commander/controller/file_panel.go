@@ -3,7 +3,6 @@ package controller
 import (
 	"fmt"
 	"path"
-	"regexp"
 	"strings"
 
 	"github.com/clipperhouse/displaywidth"
@@ -16,8 +15,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-type ViewOptionChangeListener func() error
-
 // FilePanelController displays a directory within the active filesystem session.
 type FilePanelController struct {
 	theme              view.Theme
@@ -27,10 +24,7 @@ type FilePanelController struct {
 	table              *tview.Table
 	filesystem         model.FilesystemSession
 	filesystemRevision uint64
-	ftv                *view.FileTreeView
-
-	filterRegex *regexp.Regexp
-	listeners   []ViewOptionChangeListener
+	tree               *model.FileTreeModel
 }
 
 func NewFilePanelController(name string, themes ...view.Theme) *FilePanelController {
@@ -60,8 +54,12 @@ func NewFilePanelController(name string, themes ...view.Theme) *FilePanelControl
 			selectedFileName = fileNode.Name
 			fileNode = fileNode.Parent
 		}
-		if err := controller.navigateTo(fileNode); err != nil {
-			log.WithError(err).Error("navigate to ", fileNode.AbsPath())
+		directory := fileNode.AbsPath()
+		if !fileNode.IsDir() && directory != "/" {
+			return
+		}
+		if err := controller.loadDirectory(directory); err != nil {
+			log.WithError(err).Error("navigate to ", directory)
 			return
 		}
 
@@ -84,32 +82,9 @@ func NewFilePanelController(name string, themes ...view.Theme) *FilePanelControl
 		}
 	})
 
-	table.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		var err error
-		switch event.Key() {
-		case tcell.KeyCtrlA:
-			err = controller.toggleShowDiffType(model.Added)
-		case tcell.KeyCtrlR:
-			err = controller.toggleShowDiffType(model.Removed)
-		case tcell.KeyCtrlO:
-			err = controller.toggleShowDiffType(model.Modified)
-		case tcell.KeyCtrlU:
-			err = controller.toggleShowDiffType(model.Unmodified)
-		}
-
-		if err != nil {
-			log.WithError(err)
-		}
-		return event
-	})
-
 	controller.table = table
 	controller.SetActive(false)
 	return controller
-}
-
-func (c *FilePanelController) SetFilterRegex(filterRegex *regexp.Regexp) {
-	c.filterRegex = filterRegex
 }
 
 func (c *FilePanelController) Name() string {
@@ -117,13 +92,13 @@ func (c *FilePanelController) Name() string {
 }
 
 func (c *FilePanelController) GetPwd() string {
-	return c.ftv.ModelTree.GetPwd()
+	return c.tree.GetPwd()
 }
 
-func (c *FilePanelController) InstallFilesystem(filesystem model.FilesystemSession, tree *view.FileTreeView) {
+func (c *FilePanelController) InstallFilesystem(filesystem model.FilesystemSession, tree *model.FileTreeModel) {
 	c.filesystem = filesystem
 	c.filesystemRevision++
-	c.ftv = tree
+	c.tree = tree
 	c.table.SetOffset(0, 0)
 	c.table.Select(1, 0)
 	c.renderTable()
@@ -137,46 +112,13 @@ func (c *FilePanelController) Refresh() error {
 	return c.loadDirectory(c.GetPwd())
 }
 
-func (c *FilePanelController) navigateTo(fileNode *model.FileNode) error {
-	if fileNode.IsDir() || fileNode.AbsPath() == "/" {
-		return c.loadDirectory(fileNode.AbsPath())
-	}
-	return nil
-}
-
 func (c *FilePanelController) loadDirectory(path string) error {
 	tree, err := c.filesystem.ReadFileTree(path)
 	if err != nil {
 		return err
 	}
-	fileView, err := view.NewFileTreeView(tree)
-	if err != nil {
-		return err
-	}
-	c.ftv = fileView
+	c.tree = tree
 	return c.Render()
-}
-
-func (c *FilePanelController) notifyOnViewOptionChangeListeners() error {
-	for _, listener := range c.listeners {
-		err := listener()
-		if err != nil {
-			log.Errorf("notifyOnViewOptionChangeListeners error: %+c", err)
-			return err
-		}
-	}
-	return nil
-}
-
-func (c *FilePanelController) toggleShowDiffType(diffType model.DiffType) error {
-	c.ftv.ToggleShowDiffType(diffType)
-
-	err := c.Render()
-	if err != nil {
-		return err
-	}
-
-	return c.notifyOnViewOptionChangeListeners()
 }
 
 // Render rebuilds the pane from its file tree.
@@ -202,7 +144,7 @@ func (c *FilePanelController) renderTable() {
 		table.SetCell(0, index, cell)
 	}
 
-	rows, nodes := c.ftv.ModelTree.StringArrayBetween(0, c.ftv.ModelTree.VisibleSize())
+	rows, nodes := c.tree.StringArrayBetween(0, c.tree.VisibleSize())
 	for index, raw := range rows {
 		node := nodes[index]
 		name, size := raw[3], raw[2]
@@ -258,17 +200,13 @@ func (c *FilePanelController) LocateSearchResult(result filesearch.Result) error
 	if err != nil {
 		return err
 	}
-	fileView, err := view.NewFileTreeView(tree)
-	if err != nil {
-		return err
-	}
 	_, nodes := tree.StringArrayBetween(0, tree.VisibleSize())
 	for index, node := range nodes {
 		if node.AbsPath() == result.FullPath {
 			if err := c.filesystem.ValidateSearchResult(result); err != nil {
 				return err
 			}
-			c.ftv = fileView
+			c.tree = tree
 			c.renderTable()
 			c.table.SetOffset(index+1, 0)
 			c.table.Select(index+1, 0)
@@ -285,7 +223,7 @@ func (c *FilePanelController) RefreshKeepingSelection() error {
 	if err != nil {
 		return err
 	}
-	c.ftv.ModelTree = tree
+	c.tree = tree
 	if err := c.Render(); err != nil {
 		return err
 	}
@@ -360,7 +298,7 @@ func paneColumns(width int) []paneColumn {
 func (c *FilePanelController) drawPaneHeader(screen tcell.Screen, x, y, width, height int) (int, int, int, int) {
 	if c.tableWidth != width {
 		c.tableWidth = width
-		if c.ftv != nil {
+		if c.tree != nil {
 			c.renderTable()
 		}
 	}
@@ -373,7 +311,7 @@ func (c *FilePanelController) drawPaneHeader(screen tcell.Screen, x, y, width, h
 		pane = "B"
 	}
 	label := marker + pane + ": "
-	if c.ftv != nil {
+	if c.tree != nil {
 		label += view.FitSuffix(view.SingleLine(c.GetPwd()), width-displaywidth.String(label))
 	}
 	view.DrawLine(screen, x, y, width, label, style)
