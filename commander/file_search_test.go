@@ -165,6 +165,20 @@ func testFileSearchTerminalWorkflow(t *testing.T, size [2]int) {
 		}
 		t.Fatalf("timed out waiting for %s", description)
 	}
+	// Queued updates and terminal input are handled by separate channels.
+	updateUI := func(description string, update func()) {
+		t.Helper()
+		done := make(chan struct{})
+		ui.QueueUpdate(func() {
+			update()
+			close(done)
+		})
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("UI stalled while %s", description)
+		}
+	}
 	front := func(want string) bool {
 		name, _ := app.pages.GetFrontPage()
 		return name == want
@@ -179,7 +193,7 @@ func testFileSearchTerminalWorkflow(t *testing.T, size [2]int) {
 			fields.GetFormItem(1).(*tview.InputField).GetText() == "*"
 	})
 	setPattern := func(pattern string) {
-		ui.QueueUpdate(func() {
+		updateUI("setting the search pattern", func() {
 			app.fileSearch.form.dialog.GetForm().GetFormItem(1).(*tview.InputField).SetText(pattern)
 		})
 	}
@@ -202,7 +216,7 @@ func testFileSearchTerminalWorkflow(t *testing.T, size [2]int) {
 	})
 	terminal.SendRaw([]byte(f9))
 	await("sorting dialog", func() bool { return front(fileSearchSortPage) })
-	ui.QueueUpdate(func() {
+	updateUI("setting the sort order", func() {
 		_, primitive := app.pages.GetFrontPage()
 		dialog := primitive.(*view.Dialog)
 		dialog.GetForm().GetFormItem(0).(*tview.DropDown).SetCurrentOption(int(view.SearchPath))
