@@ -7,6 +7,8 @@
 
 **An orthodox dual-pane file manager for 9front and Plan 9**
 
+![9ofm file panels browsing the current 9front namespace](agentic_knowledge/components/terminal-ui/screenshots/9ofm-file-panels.png)
+
 ## Installation
 
 Build the 9front AMD64 executable from a checkout on a macOS or Linux host
@@ -47,9 +49,9 @@ above, place arguments after `9ofm` inside the quotes. Use paths visible in
 your current namespace. To browse a device tree by its `#` name, bind it
 to a directory first.
 
-![Graphite file manager in native 9front vt](agentic_knowledge/components/terminal-ui/screenshots/graphite-file-manager.png)
-
 ## Viewer and editor
+
+![9ofm editor showing a C header with syntax highlighting and editing shortcuts](agentic_knowledge/components/terminal-ui/screenshots/9ofm-rich-editor.png)
 
 - **F3** opens the selected UTF-8 file in the read-only viewer. **F4** opens
   it in the editor.
@@ -138,6 +140,8 @@ manual and the journal offers no guarantee against power loss.
 On 9front, **Ctrl+N** opens the Context Viewer. Use **F3** or **Enter** to
 inspect the selected process and **F4** to attach a read-only export.
 **Esc** returns to the file manager.
+
+![9ofm Context Viewer showing a process list and the selected process's recorded namespace operations](agentic_knowledge/components/terminal-ui/screenshots/9ofm-process-namespace-inspector.png)
 
 ### Browse a read-only namespace export
 
